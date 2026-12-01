@@ -350,9 +350,22 @@ class CopyFilesProvider with ChangeNotifier {
   //     LocalDbService().removeListener(_onProfileChanged);
   // Gene - Nov, 23, 2026: Support optional persistSettings flag for isolated unit and widget tests.
   final bool _persistSettings;
+  // Gene - Dec, 2, 2026: Support injectable clock for schedule testing and guard notifications after dispose.
+  // CopyFilesProvider({bool persistSettings = true})
+  //   : _persistSettings = persistSettings {
+  //   if (_persistSettings) {
+  //     _loadSettings();
+  //     LocalDbService().addListener(_onProfileChanged);
+  //   }
+  // }
+  final DateTime Function() _nowProvider;
+  bool _isDisposed = false;
 
-  CopyFilesProvider({bool persistSettings = true})
-    : _persistSettings = persistSettings {
+  CopyFilesProvider({
+    bool persistSettings = true,
+    DateTime Function()? nowProvider,
+  }) : _persistSettings = persistSettings,
+       _nowProvider = nowProvider ?? DateTime.now {
     if (_persistSettings) {
       _loadSettings();
       LocalDbService().addListener(_onProfileChanged);
@@ -364,7 +377,15 @@ class CopyFilesProvider with ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
   void dispose() {
+    _isDisposed = true;
     if (_persistSettings) {
       LocalDbService().removeListener(_onProfileChanged);
     }
@@ -633,7 +654,9 @@ class CopyFilesProvider with ChangeNotifier {
     if (!todayOnly && !yesterdayOnly) return;
 
     enableDateRange = true;
-    final now = DateTime.now();
+    // Gene - Dec, 2, 2026: Use _nowProvider() so quick date filters stay testable.
+    // final now = DateTime.now();
+    final now = _nowProvider();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
 
@@ -1126,6 +1149,8 @@ class CopyFilesProvider with ChangeNotifier {
   }
 
   void stop() {
+    // Gene - Dec, 2, 2026: Ignore stop() calls when no copy job or schedule is active.
+    if (!isProcessing) return;
     _killAllWorkers();
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
@@ -1173,15 +1198,22 @@ class CopyFilesProvider with ChangeNotifier {
   bool _isCurrentlyInTimeWindow() {
     if (!enableTimeWindow) return true;
 
-    // Check if today's day-of-week is checked.
-    // If the day is NOT checked, the copy runs the whole day (no time restriction).
-    final todayDow = DateTime.now().weekday; // 1=Mon … 7=Sun
+    // Gene - Dec, 2, 2026: Derive weekday and time-of-day from _nowProvider() consistently.
+    // final todayDow = DateTime.now().weekday; // 1=Mon … 7=Sun
+    // if (runDays[todayDow] != true) {
+    //   return true; // unchecked day → run all day
+    // }
+    //
+    // // Day is checked → enforce the time window.
+    // final now = TimeOfDay.now();
+    final nowDt = _nowProvider();
+    final todayDow = nowDt.weekday; // 1=Mon … 7=Sun
     if (runDays[todayDow] != true) {
       return true; // unchecked day → run all day
     }
 
     // Day is checked → enforce the time window.
-    final now = TimeOfDay.now();
+    final now = TimeOfDay(hour: nowDt.hour, minute: nowDt.minute);
     double nowVal = now.hour + now.minute / 60.0;
     double fromVal = runFromTime.hour + runFromTime.minute / 60.0;
     double toVal = runToTime.hour + runToTime.minute / 60.0;
@@ -1198,18 +1230,31 @@ class CopyFilesProvider with ChangeNotifier {
   }
 
   void _evaluateSchedule() {
-    if (!isProcessing) return;
+    // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
+    // if (!isProcessing) return;
+    if (!isProcessing || _completionRescheduleTimer != null) return;
 
     bool inWindow = _isCurrentlyInTimeWindow();
 
     if (inWindow && isPaused) {
-      // If quick date filters are active, the dates may be stale after an
-      // overnight pause.  Kill the old isolates and restart with fresh dates.
+      // Gene - Dec, 2, 2026: Reset isProcessing and cancel _scheduleTimer before restarting
+      // with refreshed Today/Yesterday dates so startProcessing() does not abort on re-entrancy.
+      // if (todayOnly || yesterdayOnly) {
+      //   _addLog('⏳ Time window reached. Restarting with updated dates...');
+      //   _killAllWorkers();
+      //   isPaused = false;
+      //   // startProcessing will call _applyQuickDateFilter() and spawn new isolates.
+      //   startProcessing();
+      //   return;
+      // }
       if (todayOnly || yesterdayOnly) {
         _addLog('⏳ Time window reached. Restarting with updated dates...');
         _killAllWorkers();
+        _scheduleTimer?.cancel();
+        _scheduleTimer = null;
+        isProcessing = false;
         isPaused = false;
-        // startProcessing will call _applyQuickDateFilter() and spawn new isolates.
+        notifyListeners();
         startProcessing();
         return;
       }
@@ -1280,10 +1325,47 @@ class CopyFilesProvider with ChangeNotifier {
 
   /// Schedules the next automatic run at the configured `runFromTime`.
   /// Used when `onCompletionAction == 'pause'` to keep re-running daily.
+  // Gene - Dec, 2, 2026: Reset isProcessing before invoking startProcessing() on scheduled re-run
+  // so the re-entrancy guard does not silently abort and leave settings locked forever.
+  // void _scheduleNextRun() {
+  //   _completionRescheduleTimer?.cancel();
+  //
+  //   final now = DateTime.now();
+  //   // Determine the next run time based on runFromTime
+  //   DateTime nextRun = DateTime(
+  //     now.year,
+  //     now.month,
+  //     now.day,
+  //     runFromTime.hour,
+  //     runFromTime.minute,
+  //   );
+  //
+  //   // If the next run time is in the past (or now), schedule for tomorrow
+  //   if (!nextRun.isAfter(now)) {
+  //     nextRun = nextRun.add(const Duration(days: 1));
+  //   }
+  //
+  //   final waitDuration = nextRun.difference(now);
+  //   final formattedNext = DateFormat('dd/MM/yyyy HH:mm').format(nextRun);
+  //
+  //   isPaused = true;
+  //   currentStatus = '🏁 Completed. Next run at $formattedNext';
+  //   _addLog(
+  //     '🏁 Copy complete. Scheduled next run at $formattedNext (in ${waitDuration.inHours}h ${waitDuration.inMinutes % 60}m).',
+  //   );
+  //   notifyListeners();
+  //
+  //   _completionRescheduleTimer = Timer(waitDuration, () {
+  //     _completionRescheduleTimer = null;
+  //     _addLog('⏳ Scheduled time reached. Starting new run...');
+  //     isPaused = false;
+  //     startProcessing();
+  //   });
+  // }
   void _scheduleNextRun() {
     _completionRescheduleTimer?.cancel();
 
-    final now = DateTime.now();
+    final now = _nowProvider();
     // Determine the next run time based on runFromTime
     DateTime nextRun = DateTime(
       now.year,
@@ -1310,8 +1392,11 @@ class CopyFilesProvider with ChangeNotifier {
 
     _completionRescheduleTimer = Timer(waitDuration, () {
       _completionRescheduleTimer = null;
+      if (_isDisposed || !isProcessing) return;
       _addLog('⏳ Scheduled time reached. Starting new run...');
+      isProcessing = false;
       isPaused = false;
+      notifyListeners();
       startProcessing();
     });
   }

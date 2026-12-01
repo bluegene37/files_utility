@@ -17,10 +17,12 @@ class CountFilesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CountFilesProvider>(context);
-    WindowService().updateTitle(
-      'Count Files',
-      status: provider.isCounting ? provider.currentStatus : null,
-    );
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle(
+    //   'Count Files',
+    //   status: provider.isCounting ? provider.currentStatus : null,
+    // );
+    WindowService().scheduleTitleUpdate('Count Files');
 
     return HelpShortcutWrapper(
       topicId: 'count_files',

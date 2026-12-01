@@ -268,8 +268,12 @@ pub unsafe extern "C" fn ftp_scan_destroy(job: *mut FtpScanJob) {
         let mut boxed = Box::from_raw(job);
         // Gene - Nov, 26, 2026: Signal stop_requested before joining worker so cancelled scans exit promptly.
         boxed.stop_requested.store(true, Ordering::Release);
+        // Gene - Dec, 2, 2026: Avoid blocking the Flutter UI thread on handle.join() during destroy.
+        // if let Some(handle) = boxed.handle.take() {
+        //     let _ = handle.join();
+        // }
         if let Some(handle) = boxed.handle.take() {
-            let _ = handle.join();
+            crate::common::finish_handle_nonblocking(handle);
         }
     }));
 }

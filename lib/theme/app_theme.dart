@@ -1294,8 +1294,19 @@ class _PathRowState extends State<PathRow> {
           ),
         ),
         Expanded(
+          // Gene - Dec, 2, 2026: Disable path TextField and Recent Directories menu when onChanged is null (e.g. while processing).
+          // child: TextField(
+          //   controller: _controller,
+          //   onChanged: widget.onChanged,
+          //   style: TextStyle(color: context.textPrimary, fontSize: 13),
+          //   decoration: InputDecoration(
+          //     hintText: 'Not Selected',
+          //     hintStyle: TextStyle(color: context.textMuted),
+          //   ),
+          // ),
           child: TextField(
             controller: _controller,
+            enabled: widget.onChanged != null,
             onChanged: widget.onChanged,
             style: TextStyle(color: context.textPrimary, fontSize: 13),
             decoration: InputDecoration(
@@ -1305,8 +1316,17 @@ class _PathRowState extends State<PathRow> {
           ),
         ),
         const SizedBox(width: 8),
+        // PopupMenuButton<String>(
+        //   icon: Icon(Icons.history, color: context.primaryAccent),
+        //   tooltip: 'Recent Directories',
         PopupMenuButton<String>(
-          icon: Icon(Icons.history, color: context.primaryAccent),
+          enabled: widget.onChanged != null,
+          icon: Icon(
+            Icons.history,
+            color: widget.onChanged != null
+                ? context.primaryAccent
+                : context.textMuted.withValues(alpha: 0.45),
+          ),
           tooltip: 'Recent Directories',
           color: context.cardBg,
           constraints: const BoxConstraints(minWidth: 400, maxWidth: 600),

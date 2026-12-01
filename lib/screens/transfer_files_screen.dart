@@ -16,10 +16,12 @@ class TransferFilesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<TransferFilesProvider>(context);
-    WindowService().updateTitle(
-      'Transfer Files',
-      status: provider.isProcessing ? provider.currentStatus : null,
-    );
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle(
+    //   'Transfer Files',
+    //   status: provider.isProcessing ? provider.currentStatus : null,
+    // );
+    WindowService().scheduleTitleUpdate('Transfer Files');
 
     return HelpShortcutWrapper(
       topicId: 'transfer_files',
@@ -67,18 +69,40 @@ class TransferFilesScreen extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  // Gene - Dec, 2, 2026: Disable Source/Destination path edits and folder pickers while a transfer run is active.
+                                  // PathRow(
+                                  //   label: 'Source',
+                                  //   path: provider.sourcePath,
+                                  //   onPick: provider.pickSource,
+                                  //   onChanged: provider.setSourcePath,
+                                  // ),
+                                  // const SizedBox(height: 8),
+                                  // PathRow(
+                                  //   label: 'Destination',
+                                  //   path: provider.destPath,
+                                  //   onPick: provider.pickDest,
+                                  //   onChanged: provider.setDestPath,
+                                  // ),
                                   PathRow(
                                     label: 'Source',
                                     path: provider.sourcePath,
-                                    onPick: provider.pickSource,
-                                    onChanged: provider.setSourcePath,
+                                    onPick: provider.isProcessing
+                                        ? null
+                                        : provider.pickSource,
+                                    onChanged: provider.isProcessing
+                                        ? null
+                                        : provider.setSourcePath,
                                   ),
                                   const SizedBox(height: 8),
                                   PathRow(
                                     label: 'Destination',
                                     path: provider.destPath,
-                                    onPick: provider.pickDest,
-                                    onChanged: provider.setDestPath,
+                                    onPick: provider.isProcessing
+                                        ? null
+                                        : provider.pickDest,
+                                    onChanged: provider.isProcessing
+                                        ? null
+                                        : provider.setDestPath,
                                   ),
                                   const SizedBox(height: 8),
                                   // Advanced Settings & Log Interval on the same line

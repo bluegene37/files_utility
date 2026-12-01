@@ -240,7 +240,9 @@ class DeleteFilesProvider with ChangeNotifier {
   //   notifyListeners();
   // }
   void stop() {
-    if (!isProcessing) return;
+    // Gene - Dec, 2, 2026: Ignore repeat stop clicks while already stopping so the 2s fallback timer is not reset.
+    // if (!isProcessing) return;
+    if (!isProcessing || _stopRequested) return;
     _stopRequested = true;
     currentStatus = '⛔ Stopping...';
     _stopFallbackTimer?.cancel();

@@ -1266,8 +1266,12 @@ pub unsafe extern "C" fn transfer_engine_destroy(job: *mut TransferJob) {
         }
         boxed.state.pause_cvar.notify_all();
         boxed.queue.close(true);
+        // Gene - Dec, 2, 2026: Avoid blocking the Flutter UI thread on handle.join() during destroy.
+        // if let Some(handle) = boxed.handle.take() {
+        //     let _ = handle.join();
+        // }
         if let Some(handle) = boxed.handle.take() {
-            let _ = handle.join();
+            crate::common::finish_handle_nonblocking(handle);
         }
     }));
 }

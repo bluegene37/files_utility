@@ -177,7 +177,15 @@ class TransferFilesProvider with ChangeNotifier {
   Timer? _pollTimer;
   Timer? _stopFallbackTimer;
 
-  TransferFilesProvider() {
+  // Gene - Dec, 2, 2026: Support injectable clock for deterministic schedule testing.
+  // TransferFilesProvider() {
+  //   _loadSettings();
+  //   LocalDbService().addListener(_onProfileChanged);
+  // }
+  final DateTime Function() _nowProvider;
+
+  TransferFilesProvider({DateTime Function()? nowProvider})
+    : _nowProvider = nowProvider ?? DateTime.now {
     _loadSettings();
     LocalDbService().addListener(_onProfileChanged);
   }
@@ -486,7 +494,9 @@ class TransferFilesProvider with ChangeNotifier {
     if (!todayOnly && !yesterdayOnly) return;
 
     enableDateRange = true;
-    final now = DateTime.now();
+    // Gene - Dec, 2, 2026: Use _nowProvider() so quick date filters stay testable.
+    // final now = DateTime.now();
+    final now = _nowProvider();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
 
@@ -588,14 +598,22 @@ class TransferFilesProvider with ChangeNotifier {
   bool _isCurrentlyInTimeWindow() {
     if (!enableTimeWindow) return true;
 
-    // If the day is NOT checked, run the whole day (no time restriction).
-    final todayDow = DateTime.now().weekday; // 1=Mon … 7=Sun
+    // Gene - Dec, 2, 2026: Derive weekday and time-of-day from _nowProvider() consistently.
+    // final todayDow = DateTime.now().weekday; // 1=Mon … 7=Sun
+    // if (runDays[todayDow] != true) {
+    //   return true; // unchecked day → run all day
+    // }
+    //
+    // // Day is checked → enforce the time window.
+    // final now = TimeOfDay.now();
+    final nowDt = _nowProvider();
+    final todayDow = nowDt.weekday; // 1=Mon … 7=Sun
     if (runDays[todayDow] != true) {
       return true; // unchecked day → run all day
     }
 
     // Day is checked → enforce the time window.
-    final now = TimeOfDay.now();
+    final now = TimeOfDay(hour: nowDt.hour, minute: nowDt.minute);
     double nowVal = now.hour + now.minute / 60.0;
     double fromVal = runFromTime.hour + runFromTime.minute / 60.0;
     double toVal = runToTime.hour + runToTime.minute / 60.0;
@@ -612,7 +630,9 @@ class TransferFilesProvider with ChangeNotifier {
   }
 
   void _evaluateSchedule() {
-    if (!isProcessing) return;
+    // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
+    // if (!isProcessing) return;
+    if (!isProcessing || _completionRescheduleTimer != null) return;
 
     bool inWindow = _isCurrentlyInTimeWindow();
 
@@ -644,10 +664,45 @@ class TransferFilesProvider with ChangeNotifier {
   }
 
   /// Schedules the next automatic run at the configured `runFromTime`.
+  // Gene - Dec, 2, 2026: Reset isProcessing before invoking startProcessing() on scheduled re-run
+  // so the re-entrancy guard does not silently abort and leave settings locked forever.
+  // void _scheduleNextRun() {
+  //   _completionRescheduleTimer?.cancel();
+  //
+  //   final now = DateTime.now();
+  //   DateTime nextRun = DateTime(
+  //     now.year,
+  //     now.month,
+  //     now.day,
+  //     runFromTime.hour,
+  //     runFromTime.minute,
+  //   );
+  //
+  //   if (!nextRun.isAfter(now)) {
+  //     nextRun = nextRun.add(const Duration(days: 1));
+  //   }
+  //
+  //   final waitDuration = nextRun.difference(now);
+  //   final formattedNext = DateFormat('dd/MM/yyyy HH:mm').format(nextRun);
+  //
+  //   isPaused = true;
+  //   currentStatus = '🏁 Completed. Next run at $formattedNext';
+  //   _addLog(
+  //     '🏁 Transfer complete. Scheduled next run at $formattedNext (in ${waitDuration.inHours}h ${waitDuration.inMinutes % 60}m).',
+  //   );
+  //   notifyListeners();
+  //
+  //   _completionRescheduleTimer = Timer(waitDuration, () {
+  //     _completionRescheduleTimer = null;
+  //     _addLog('⏳ Scheduled time reached. Starting new run...');
+  //     isPaused = false;
+  //     startProcessing();
+  //   });
+  // }
   void _scheduleNextRun() {
     _completionRescheduleTimer?.cancel();
 
-    final now = DateTime.now();
+    final now = _nowProvider();
     DateTime nextRun = DateTime(
       now.year,
       now.month,
@@ -672,14 +727,19 @@ class TransferFilesProvider with ChangeNotifier {
 
     _completionRescheduleTimer = Timer(waitDuration, () {
       _completionRescheduleTimer = null;
+      if (_isDisposed || !isProcessing || _stopRequested) return;
       _addLog('⏳ Scheduled time reached. Starting new run...');
+      isProcessing = false;
       isPaused = false;
+      notifyListeners();
       startProcessing();
     });
   }
 
   void stop() {
-    if (!isProcessing) return;
+    // Gene - Dec, 2, 2026: Ignore repeat stop clicks while already stopping so the 2s fallback timer is not reset.
+    // if (!isProcessing) return;
+    if (!isProcessing || _stopRequested) return;
     _stopRequested = true;
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
@@ -865,8 +925,13 @@ class TransferFilesProvider with ChangeNotifier {
       notifyListeners();
       // Wait until schedule timer resumes us
       await _pauseCompleter!.future;
+      // Gene - Dec, 2, 2026: Avoid duplicate _cleanupAfterStop() when stop() already cleaned up before resuming.
+      // if (_stopRequested) {
+      //   _cleanupAfterStop();
+      //   return;
+      // }
       if (_stopRequested) {
-        _cleanupAfterStop();
+        if (isProcessing) _cleanupAfterStop();
         return;
       }
     }
@@ -1166,7 +1231,13 @@ class TransferFilesProvider with ChangeNotifier {
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
 
+    // Gene - Dec, 2, 2026: Clear the completed run's checkpoint file before scheduling the next daily run.
+    // if (!wasStopped && onCompletionAction == 'pause') {
+    //   _scheduleNextRun();
+    // } else {
     if (!wasStopped && onCompletionAction == 'pause') {
+      await clearProgress(resetCounters: false);
+      if (_isDisposed || _stopRequested) return;
       _scheduleNextRun();
     } else {
       isProcessing = false;

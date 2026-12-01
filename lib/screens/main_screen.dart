@@ -31,7 +31,9 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
-    WindowService().updateTitle('Main Dashboard');
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle('Main Dashboard');
+    WindowService().scheduleTitleUpdate('Main Dashboard');
     final currentProfileId = LocalDbService().currentProfileId;
     final currentProfile = GlobalDbService().profiles.firstWhere(
       (p) => p.id == currentProfileId,

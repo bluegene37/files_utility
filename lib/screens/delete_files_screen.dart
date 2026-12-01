@@ -15,10 +15,12 @@ class DeleteFilesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<DeleteFilesProvider>(context);
-    WindowService().updateTitle(
-      'Delete Files',
-      status: provider.isProcessing ? provider.currentStatus : null,
-    );
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle(
+    //   'Delete Files',
+    //   status: provider.isProcessing ? provider.currentStatus : null,
+    // );
+    WindowService().scheduleTitleUpdate('Delete Files');
 
     return HelpShortcutWrapper(
       topicId: 'delete_files',
@@ -52,11 +54,22 @@ class DeleteFilesScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            // Gene - Dec, 2, 2026: Disable Target Folder edits and picker while a delete run is active.
+                            // PathRow(
+                            //   label: 'Target Folder',
+                            //   path: provider.targetPath,
+                            //   onPick: provider.pickTarget,
+                            //   onChanged: provider.setTargetPath,
+                            // ),
                             PathRow(
                               label: 'Target Folder',
                               path: provider.targetPath,
-                              onPick: provider.pickTarget,
-                              onChanged: provider.setTargetPath,
+                              onPick: provider.isProcessing
+                                  ? null
+                                  : provider.pickTarget,
+                              onChanged: provider.isProcessing
+                                  ? null
+                                  : provider.setTargetPath,
                             ),
                             const SizedBox(height: 8),
                             Row(

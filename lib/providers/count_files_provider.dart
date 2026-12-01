@@ -358,7 +358,9 @@ class CountFilesProvider with ChangeNotifier {
   //   notifyListeners();
   // }
   void stop() {
-    if (!isCounting) return;
+    // Gene - Dec, 2, 2026: Ignore repeat stop clicks while already stopping so the 2s fallback timer is not reset.
+    // if (!isCounting) return;
+    if (!isCounting || _stopRequested) return;
     _stopRequested = true;
     currentStatus = '⛔ Stopping...';
     _stopFallbackTimer?.cancel();

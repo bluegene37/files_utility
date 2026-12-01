@@ -55,7 +55,9 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   @override
   Widget build(BuildContext context) {
-    WindowService().updateTitle('History & Analytics');
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle('History & Analytics');
+    WindowService().scheduleTitleUpdate('History & Analytics');
     final currentProfileId = LocalDbService().currentProfileId;
     final currentProfile = GlobalDbService().profiles.firstWhere(
       (p) => p.id == currentProfileId,

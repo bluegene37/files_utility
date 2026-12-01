@@ -23,6 +23,16 @@ pub fn io_worker_count() -> usize {
         .unwrap_or(DEFAULT_IO_WORKERS)
 }
 
+// Gene - Dec, 2, 2026: Reap finished engine threads immediately or detach in-flight threads
+// so *_engine_destroy never blocks the Flutter UI thread on stalled SMB/OS I/O syscalls.
+pub fn finish_handle_nonblocking(handle: std::thread::JoinHandle<()>) {
+    if handle.is_finished() {
+        let _ = handle.join();
+    } else {
+        drop(handle);
+    }
+}
+
 #[cfg(any(windows, target_os = "macos"))]
 pub type FilenameKey = String;
 
@@ -453,4 +463,50 @@ pub fn fast_move_no_overwrite(
     }
 
     Ok(MoveOutcome::Moved)
+}
+
+
+// Gene - Dec, 2, 2026: Verify finish_handle_nonblocking never blocks the caller on a stalled worker thread.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn finish_handle_nonblocking_returns_immediately_for_blocked_thread() {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = Arc::clone(&gate);
+        let handle = std::thread::spawn(move || {
+            let (lock, cvar) = &*worker_gate;
+            let mut release = lock.lock().unwrap();
+            while !*release {
+                release = cvar.wait(release).unwrap();
+            }
+        });
+
+        let start = Instant::now();
+        finish_handle_nonblocking(handle);
+        let elapsed = start.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(200),
+            "finish_handle_nonblocking blocked for {elapsed:?}"
+        );
+
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+
+    #[test]
+    fn finish_handle_nonblocking_reaps_already_finished_thread() {
+        let handle = std::thread::spawn(|| {});
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(handle.is_finished());
+        finish_handle_nonblocking(handle);
+    }
 }

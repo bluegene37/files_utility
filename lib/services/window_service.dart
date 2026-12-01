@@ -13,8 +13,18 @@ class WindowService {
   bool _initialized = false;
   // Gene - Nov, 25, 2026: Cache last window title to avoid redundant Win32 SetWindowTextW platform calls.
   String? _lastTitle;
+  // Gene - Dec, 2, 2026: Share in-flight init future and expose post-frame title scheduling outside build().
+  Future<void>? _initFuture;
 
-  Future<void> init() async {
+  // Future<void> init() async {
+  Future<void> init() {
+    if (_initialized || kIsWeb) return Future.value();
+    return _initFuture ??= _initInternal().whenComplete(
+      () => _initFuture = null,
+    );
+  }
+
+  Future<void> _initInternal() async {
     if (_initialized || kIsWeb) return;
     try {
       await windowManager.ensureInitialized();
@@ -50,24 +60,66 @@ class WindowService {
   static String buildTitle(String screenName, String profileName) =>
       '${AppInfo.appName} — $screenName [$profileName]';
 
+  // Gene - Dec, 2, 2026: Resolve title synchronously and schedule platform setTitle post-frame
+  // only when the title actually changes, preventing build()-time platform-channel churn.
+  String? _resolveTitle(String screenName) {
+    final profiles = GlobalDbService().profiles;
+    if (profiles.isEmpty) return null;
+    final currentProfileId = LocalDbService().currentProfileId;
+    final currentProfile = profiles.firstWhere(
+      (p) => p.id == currentProfileId,
+      orElse: () => profiles.first,
+    );
+    return buildTitle(screenName, currentProfile.name);
+  }
+
+  void scheduleTitleUpdate(String screenName) {
+    if (kIsWeb || !_initialized) return;
+    try {
+      final title = _resolveTitle(screenName);
+      if (title == null || title == _lastTitle) return;
+      _lastTitle = title;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _applyTitle(title);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _applyTitle(String title) async {
+    if (kIsWeb || !_initialized || _lastTitle != title) return;
+    try {
+      await windowManager.setTitle(title);
+    } catch (_) {}
+  }
+
+  // Future<void> updateTitle(String screenName, {String? status}) async {
+  //   if (kIsWeb) return;
+  //   if (!_initialized) await init();
+  //   try {
+  //     final currentProfileId = LocalDbService().currentProfileId;
+  //     final currentProfile = GlobalDbService().profiles.firstWhere(
+  //       (p) => p.id == currentProfileId,
+  //       orElse: () => GlobalDbService().profiles.first,
+  //     );
+  //
+  //     final String title = buildTitle(screenName, currentProfile.name);
+  //     // Gene - Nov, 25, 2026: Remove live scanning/status counter from the top window title bar; counter remains near the Start button.
+  //     // if (status != null && status.isNotEmpty && status != 'Idle') {
+  //     //   title += ' ($status)';
+  //     // }
+  //     if (title == _lastTitle) return;
+  //     _lastTitle = title;
+  //
+  //     await windowManager.setTitle(title);
+  //   } catch (_) {}
+  // }
   Future<void> updateTitle(String screenName, {String? status}) async {
     if (kIsWeb) return;
     if (!_initialized) await init();
     try {
-      final currentProfileId = LocalDbService().currentProfileId;
-      final currentProfile = GlobalDbService().profiles.firstWhere(
-        (p) => p.id == currentProfileId,
-        orElse: () => GlobalDbService().profiles.first,
-      );
-
-      final String title = buildTitle(screenName, currentProfile.name);
-      // Gene - Nov, 25, 2026: Remove live scanning/status counter from the top window title bar; counter remains near the Start button.
-      // if (status != null && status.isNotEmpty && status != 'Idle') {
-      //   title += ' ($status)';
-      // }
-      if (title == _lastTitle) return;
+      final title = _resolveTitle(screenName);
+      if (title == null || title == _lastTitle) return;
       _lastTitle = title;
-
       await windowManager.setTitle(title);
     } catch (_) {}
   }

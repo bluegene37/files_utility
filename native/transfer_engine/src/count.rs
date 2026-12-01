@@ -1614,8 +1614,12 @@ pub unsafe extern "C" fn count_engine_destroy(job: *mut CountJob) {
         let mut boxed = Box::from_raw(job);
         boxed.state.stop_requested.store(true, Ordering::Release);
         boxed.queue.wake_all();
+        // Gene - Dec, 2, 2026: Avoid blocking the Flutter UI thread on handle.join() during destroy.
+        // if let Some(handle) = boxed.handle.take() {
+        //     let _ = handle.join();
+        // }
         if let Some(handle) = boxed.handle.take() {
-            let _ = handle.join();
+            crate::common::finish_handle_nonblocking(handle);
         }
     }));
 }

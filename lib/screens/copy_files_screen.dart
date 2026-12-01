@@ -16,10 +16,12 @@ class CopyFilesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final provider = Provider.of<CopyFilesProvider>(context);
-    WindowService().updateTitle(
-      'Copy Files',
-      status: provider.isProcessing ? provider.currentStatus : null,
-    );
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle(
+    //   'Copy Files',
+    //   status: provider.isProcessing ? provider.currentStatus : null,
+    // );
+    WindowService().scheduleTitleUpdate('Copy Files');
 
     return HelpShortcutWrapper(
       topicId: 'copy_files',

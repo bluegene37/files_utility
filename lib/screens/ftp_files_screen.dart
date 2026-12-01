@@ -125,10 +125,12 @@ class _FtpFilesScreenState extends State<FtpFilesScreen> {
     final provider = Provider.of<FtpFilesProvider>(context);
     _syncControllersIfNeeded(provider);
 
-    WindowService().updateTitle(
-      'FTP Upload',
-      status: provider.isProcessing ? provider.currentStatus : null,
-    );
+    // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
+    // WindowService().updateTitle(
+    //   'FTP Upload',
+    //   status: provider.isProcessing ? provider.currentStatus : null,
+    // );
+    WindowService().scheduleTitleUpdate('FTP Upload');
 
     final accentColor = context.ftpAccent;
 
