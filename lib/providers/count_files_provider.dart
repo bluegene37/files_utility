@@ -73,7 +73,8 @@ enum CountFileCategory {
     id: 'audio',
     label: 'Audio',
     mask: 1 << 3,
-    extensionsHint: '.mp3, .wav, .flac, .aac, .ogg, .m4a, .wma, .opus, .aiff, ...',
+    extensionsHint:
+        '.mp3, .wav, .flac, .aac, .ogg, .m4a, .wma, .opus, .aiff, ...',
   ),
   archives(
     id: 'archives',
@@ -383,14 +384,14 @@ class CountFilesProvider with ChangeNotifier {
     notifyListeners();
   }
 
-//   void clearLogs() {
-//     logs.clear();
-//     totalFiles = 0;
-//     totalFolders = 0;
-//     errors = 0;
-//     currentStatus = 'Idle';
-//     notifyListeners();
-//   }
+  //   void clearLogs() {
+  //     logs.clear();
+  //     totalFiles = 0;
+  //     totalFolders = 0;
+  //     errors = 0;
+  //     currentStatus = 'Idle';
+  //     notifyListeners();
+  //   }
   // Gene - Nov, 26, 2026: Reset totalBytes and isSizeOnlyRun alongside counts when clearing logs.
   // void clearLogs() {
   //   logs.clear();
@@ -1111,15 +1112,23 @@ class CountFilesProvider with ChangeNotifier {
       }
       if (hasDateRange) {
         _addLog('  Date Range (Modified): $formattedDateRange');
-        _addLog('  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}');
-        _addLog('  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}');
+        _addLog(
+          '  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}',
+        );
+        _addLog(
+          '  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}',
+        );
       }
     } else if (activeRunMode == CountRunMode.dateRange) {
       _addLog('🏁 Date range checked in $elapsed');
       if (hasDateRange) {
         _addLog('  Date Range (Modified): $formattedDateRange');
-        _addLog('  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}');
-        _addLog('  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}');
+        _addLog(
+          '  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}',
+        );
+        _addLog(
+          '  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}',
+        );
       } else {
         _addLog('  Date Range (Modified): No files found');
       }
@@ -1133,8 +1142,12 @@ class CountFilesProvider with ChangeNotifier {
       _addLog('  Total Folders: ${_numFmt.format(totalFolders)}');
       if (hasDateRange) {
         _addLog('  Date Range (Modified): $formattedDateRange');
-        _addLog('  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}');
-        _addLog('  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}');
+        _addLog(
+          '  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}',
+        );
+        _addLog(
+          '  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}',
+        );
       }
     } else {
       _addLog('🏁 Count completed in $elapsed');
@@ -1146,8 +1159,12 @@ class CountFilesProvider with ChangeNotifier {
       _addLog('  Total Size: $sizeStr ($exactBytes bytes)');
       if (hasDateRange) {
         _addLog('  Date Range (Modified): $formattedDateRange');
-        _addLog('  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}');
-        _addLog('  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}');
+        _addLog(
+          '  Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}',
+        );
+        _addLog(
+          '  Latest File: $formattedLatestDate — ${latestFilePath ?? ''}',
+        );
       }
     }
 
@@ -1159,7 +1176,10 @@ class CountFilesProvider with ChangeNotifier {
     await _fileLogger.info('Count', 'Total Folders: $totalFolders');
     await _fileLogger.info('Count', 'Total Size: $sizeStr ($totalBytes bytes)');
     if (hasDateRange) {
-      await _fileLogger.info('Count', 'Date Range (Modified): $formattedDateRange');
+      await _fileLogger.info(
+        'Count',
+        'Date Range (Modified): $formattedDateRange',
+      );
       await _fileLogger.info(
         'Count',
         'Oldest File: $formattedOldestDate — ${oldestFilePath ?? ''}',

@@ -7,7 +7,9 @@ import 'package:files_utility/providers/transfer_files_provider.dart';
 import 'package:files_utility/services/app_sqlite_service.dart';
 import 'package:files_utility/services/local_db_service.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> _waitUntil(
   bool Function() predicate, {
@@ -23,8 +25,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     AppSqliteService().appDirPath = Directory.systemTemp
         .createTempSync('files_utility_qa_scan_counter_')
         .path;

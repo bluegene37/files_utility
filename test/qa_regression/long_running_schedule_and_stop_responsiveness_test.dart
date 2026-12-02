@@ -14,7 +14,9 @@ import 'package:files_utility/services/local_db_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> _waitUntil(
   bool Function() predicate, {
@@ -31,8 +33,8 @@ void main() {
   late Directory testAppDir;
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     testAppDir = Directory.systemTemp.createTempSync(
       'files_utility_qa_long_run_',
     );

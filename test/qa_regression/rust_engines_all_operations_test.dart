@@ -13,7 +13,9 @@ import 'package:files_utility/services/rust_file_engines.dart';
 import 'package:files_utility/services/window_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> _waitUntil(
   bool Function() predicate, {
@@ -29,8 +31,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     AppSqliteService().appDirPath = Directory.systemTemp
         .createTempSync('files_utility_qa_rust_engines_')
         .path;

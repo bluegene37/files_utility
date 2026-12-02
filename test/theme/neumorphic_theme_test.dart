@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:files_utility/providers/history_provider.dart';
 import 'package:files_utility/providers/theme_provider.dart';
 import 'package:files_utility/providers/transfer_files_provider.dart';
@@ -26,8 +27,8 @@ void main() {
   late Directory appRootDir;
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     appRootDir = Directory.systemTemp.createTempSync(
       'files_utility_theme_test_',
     );

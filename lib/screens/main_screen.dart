@@ -20,6 +20,16 @@ import 'count_files_screen.dart';
 import 'ftp_files_screen.dart';
 import 'history_screen.dart';
 import '../services/window_service.dart';
+// Gene - Dec, 3, 2026: Add imports for interactive Active Profile menu actions
+import '../models/app_profile.dart';
+import '../providers/copy_files_provider.dart';
+import '../providers/count_files_provider.dart';
+import '../providers/delete_files_provider.dart';
+import '../providers/ftp_files_provider.dart';
+import '../providers/transfer_files_provider.dart';
+import '../services/profile_bundle_service.dart';
+import '../widgets/profile_form_dialog.dart';
+import 'profile_selection_screen.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -29,6 +39,178 @@ class MainScreen extends StatefulWidget {
 }
 
 class _MainScreenState extends State<MainScreen> {
+  // Gene - Dec, 3, 2026: Refresh dashboard badge and window title when active profile metadata changes
+  @override
+  void initState() {
+    super.initState();
+    GlobalDbService().addListener(_onProfilesChanged);
+  }
+
+  @override
+  void dispose() {
+    GlobalDbService().removeListener(_onProfilesChanged);
+    super.dispose();
+  }
+
+  void _onProfilesChanged() {
+    if (mounted) {
+      setState(() {});
+      WindowService().scheduleTitleUpdate('Main Dashboard');
+    }
+  }
+
+  T? _tryRead<T>(BuildContext context) {
+    try {
+      return Provider.of<T>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _hasActiveOperations(BuildContext context) {
+    final transferBusy =
+        _tryRead<TransferFilesProvider>(context)?.isProcessing ?? false;
+    final copyBusy =
+        _tryRead<CopyFilesProvider>(context)?.isProcessing ?? false;
+    final deleteBusy =
+        _tryRead<DeleteFilesProvider>(context)?.isProcessing ?? false;
+    final countBusy =
+        _tryRead<CountFilesProvider>(context)?.isCounting ?? false;
+    final ftpBusy = _tryRead<FtpFilesProvider>(context)?.isProcessing ?? false;
+    return transferBusy || copyBusy || deleteBusy || countBusy || ftpBusy;
+  }
+
+  void _showProfileSnackBar(
+    BuildContext context,
+    String message, {
+    bool isError = false,
+  }) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? context.errorColor : context.successColor,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _handleRenameActiveProfile(
+    BuildContext context,
+    AppProfile currentProfile,
+  ) async {
+    final result = await showProfileFormDialog(
+      context,
+      existing: currentProfile,
+    );
+    if (result == null || !mounted) return;
+
+    try {
+      final updated = await GlobalDbService().updateProfile(
+        currentProfile.id,
+        name: result.name,
+        description: result.description,
+        isPinned: result.isPinned,
+      );
+      if (!context.mounted) return;
+      WindowService().scheduleTitleUpdate('Main Dashboard');
+      _showProfileSnackBar(context, 'Updated profile "${updated.name}".');
+    } catch (e) {
+      if (!context.mounted) return;
+      _showProfileSnackBar(
+        context,
+        'Failed to update profile: $e',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleExportActiveProfile(
+    BuildContext context,
+    AppProfile currentProfile,
+  ) async {
+    try {
+      final message = await ProfileBundleService().exportProfileToDisk(
+        currentProfile,
+      );
+      if (!context.mounted || message == null) return;
+      _showProfileSnackBar(context, message);
+    } catch (e) {
+      if (!context.mounted) return;
+      _showProfileSnackBar(
+        context,
+        'Failed to export profile: $e',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _handleImportIntoActiveProfile(
+    BuildContext context,
+    AppProfile currentProfile,
+  ) async {
+    if (_hasActiveOperations(context)) {
+      _showProfileSnackBar(
+        context,
+        'Stop active operations before importing profile settings.',
+        isError: true,
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Import Into "${currentProfile.name}"'),
+        content: Text(
+          'Import a profile bundle JSON into "${currentProfile.name}"?\n\n'
+          'This replaces only "${currentProfile.name}" saved settings (Transfer, Copy, Delete, Count, and FTP). '
+          'Other profiles are untouched, and FTP passwords are never overwritten from bundle files.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Choose File'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    try {
+      final result = await ProfileBundleService().importFromDiskIntoProfile(
+        currentProfile.id,
+      );
+      if (!context.mounted || result == null) return;
+      _showProfileSnackBar(context, result.message);
+    } catch (e) {
+      if (!context.mounted) return;
+      _showProfileSnackBar(
+        context,
+        'Failed to import into "${currentProfile.name}": $e',
+        isError: true,
+      );
+    }
+  }
+
+  void _handleSwitchProfile(BuildContext context) {
+    if (_hasActiveOperations(context)) {
+      _showProfileSnackBar(
+        context,
+        'Stop active operations before switching profiles.',
+        isError: true,
+      );
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const ProfileSelectionScreen()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Gene - Dec, 2, 2026: Defer window title updates post-frame and skip unchanged titles during build().
@@ -345,7 +527,11 @@ class _MainScreenState extends State<MainScreen> {
   //     );
   //   }
   // Gene - Nov, 22, 2026: Upgraded MainScreen header app icon bezel, Active Profile pill, and button spacing with Neumorphic styling.
-  Widget _buildHeaderAndProfile(BuildContext context, dynamic currentProfile) {
+  // Gene - Dec, 3, 2026: Turn Active Profile pill into an interactive menu for renaming, importing/exporting, and switching profiles
+  Widget _buildHeaderAndProfile(
+    BuildContext context,
+    AppProfile currentProfile,
+  ) {
     return Row(
       children: [
         Container(
@@ -387,52 +573,171 @@ class _MainScreenState extends State<MainScreen> {
           ],
         ),
         const Spacer(),
-        // Active Profile Badge
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: context.cardBg,
-            borderRadius: BorderRadius.circular(12),
-            border: NeumorphicTheme.rimBorder(context),
-            boxShadow: NeumorphicTheme.softShadows(
-              context,
-              distance: 3.0,
-              blur: 6.0,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.account_circle,
-                color: context.primaryAccent,
-                size: 20,
-              ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
+        //         // Active Profile Badge
+        //         Container(
+        //           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        //           decoration: BoxDecoration(
+        //             color: context.cardBg,
+        //             borderRadius: BorderRadius.circular(12),
+        //             border: NeumorphicTheme.rimBorder(context),
+        //             boxShadow: NeumorphicTheme.softShadows(
+        //               context,
+        //               distance: 3.0,
+        //               blur: 6.0,
+        //             ),
+        //           ),
+        //           child: Row(
+        //             mainAxisSize: MainAxisSize.min,
+        //             children: [
+        //               Icon(
+        //                 Icons.account_circle,
+        //                 color: context.primaryAccent,
+        //                 size: 20,
+        //               ),
+        //               const SizedBox(width: 8),
+        //               Column(
+        //                 crossAxisAlignment: CrossAxisAlignment.start,
+        //                 mainAxisSize: MainAxisSize.min,
+        //                 children: [
+        //                   Text(
+        //                     'ACTIVE PROFILE',
+        //                     style: TextStyle(
+        //                       fontSize: 9,
+        //                       fontWeight: FontWeight.bold,
+        //                       color: context.textMuted,
+        //                       letterSpacing: 0.8,
+        //                     ),
+        //                   ),
+        //                   Text(
+        //                     currentProfile.name,
+        //                     style: TextStyle(
+        //                       fontSize: 13,
+        //                       fontWeight: FontWeight.bold,
+        //                       color: context.textPrimary,
+        //                     ),
+        //                   ),
+        //                 ],
+        //               ),
+        //             ],
+        //           ),
+        //         ),
+        PopupMenuButton<String>(
+          key: const Key('main_active_profile_menu'),
+          tooltip: 'Manage or switch active profile',
+          color: context.cardBg,
+          constraints: const BoxConstraints(minWidth: 240, maxWidth: 320),
+          offset: const Offset(0, 48),
+          onSelected: (value) {
+            if (value == 'rename') {
+              _handleRenameActiveProfile(context, currentProfile);
+            } else if (value == 'export') {
+              _handleExportActiveProfile(context, currentProfile);
+            } else if (value == 'import') {
+              _handleImportIntoActiveProfile(context, currentProfile);
+            } else if (value == 'switch') {
+              _handleSwitchProfile(context);
+            }
+          },
+          itemBuilder: (menuContext) => const [
+            PopupMenuItem<String>(
+              value: 'rename',
+              child: Row(
                 children: [
-                  Text(
-                    'ACTIVE PROFILE',
-                    style: TextStyle(
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                      color: context.textMuted,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                  Text(
-                    currentProfile.name,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: context.textPrimary,
-                    ),
-                  ),
+                  Icon(Icons.edit_outlined, size: 17),
+                  SizedBox(width: 8),
+                  Flexible(child: Text('Rename / Edit Profile')),
                 ],
               ),
-            ],
+            ),
+            PopupMenuItem<String>(
+              value: 'export',
+              child: Row(
+                children: [
+                  Icon(Icons.file_download_outlined, size: 17),
+                  SizedBox(width: 8),
+                  Flexible(child: Text('Export Profile (.json)')),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'import',
+              child: Row(
+                children: [
+                  Icon(Icons.file_upload_outlined, size: 17),
+                  SizedBox(width: 8),
+                  Flexible(child: Text('Import Into This Profile (.json)')),
+                ],
+              ),
+            ),
+            PopupMenuDivider(),
+            PopupMenuItem<String>(
+              value: 'switch',
+              child: Row(
+                children: [
+                  Icon(Icons.swap_horiz_rounded, size: 17),
+                  SizedBox(width: 8),
+                  Flexible(child: Text('Switch Profile...')),
+                ],
+              ),
+            ),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: context.cardBg,
+              borderRadius: BorderRadius.circular(12),
+              border: NeumorphicTheme.rimBorder(context),
+              boxShadow: NeumorphicTheme.softShadows(
+                context,
+                distance: 3.0,
+                blur: 6.0,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.account_circle,
+                  color: context.primaryAccent,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'ACTIVE PROFILE',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.bold,
+                          color: context.textMuted,
+                          letterSpacing: 0.8,
+                        ),
+                      ),
+                      Text(
+                        currentProfile.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: context.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: context.textMuted,
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(width: 10),

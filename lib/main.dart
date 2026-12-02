@@ -1,8 +1,9 @@
-import 'dart:io';
-import 'package:flutter/foundation.dart';
+// Gene - Dec, 3, 2026: Drop sqflite FFI initialization now that Drift + sqlite3 handle desktop SQLite
+// import 'dart:io';
+// import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'app_info.dart';
 import 'screens/splash_screen.dart';
 import 'screens/main_screen.dart';
@@ -21,10 +22,11 @@ import 'services/window_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
-  }
+  // Gene - Dec, 3, 2026: Drift + sqlite3 loads native SQLite automatically without sqfliteFfiInit
+  // if (!kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux)) {
+  //   sqfliteFfiInit();
+  //   databaseFactory = databaseFactoryFfi;
+  // }
   await WindowService().init();
   await GlobalDbService().init();
   runApp(const MyApp());

@@ -801,7 +801,11 @@ class CountFilesScreen extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.date_range_rounded, size: 16, color: context.infoColor),
+              Icon(
+                Icons.date_range_rounded,
+                size: 16,
+                color: context.infoColor,
+              ),
               const SizedBox(width: 6),
               Text(
                 'Date Range: ${provider.formattedDateRange}',

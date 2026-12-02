@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 // Gene - Nov, 24, 2026: Import FtpUploadSource and path for per-source schedule/filter and Run Selected widget tests.
 import 'package:path/path.dart' as p;
 import 'package:files_utility/models/ftp_upload_source.dart';
@@ -63,8 +64,8 @@ void main() {
   late Directory appRootDir;
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     appRootDir = Directory.systemTemp.createTempSync(
       'files_utility_ftp_widget_',
     );

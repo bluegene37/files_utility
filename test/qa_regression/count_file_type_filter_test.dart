@@ -12,7 +12,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
-import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+// Gene - Dec, 3, 2026: Drop sqflite_common_ffi setup now that Drift + sqlite3 handles SQLite
+// import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<void> _waitUntil(
   bool Function() predicate, {
@@ -28,8 +30,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+    // sqfliteFfiInit();
+    // databaseFactory = databaseFactoryFfi;
     AppSqliteService().appDirPath = Directory.systemTemp
         .createTempSync('files_utility_qa_count_filter_')
         .path;
@@ -57,10 +59,7 @@ void main() {
 
         provider.toggleCategory(CountFileCategory.videos);
         expect(provider.allCategoriesSelected, isFalse);
-        expect(
-          provider.isCategorySelected(CountFileCategory.videos),
-          isFalse,
-        );
+        expect(provider.isCategorySelected(CountFileCategory.videos), isFalse);
         expect(provider.excludedSummary, equals('Videos'));
 
         // Tapping All when partially selected selects everything again.
@@ -138,72 +137,75 @@ void main() {
   });
 
   group('CountFilesProvider end-to-end Rust category filtering', () {
-    test('counts included files and tracks excluded files accurately', () async {
-      final tmp = Directory.systemTemp.createTempSync('qa_count_types_');
-      addTearDown(() {
-        try {
-          tmp.deleteSync(recursive: true);
-        } catch (_) {}
-      });
+    test(
+      'counts included files and tracks excluded files accurately',
+      () async {
+        final tmp = Directory.systemTemp.createTempSync('qa_count_types_');
+        addTearDown(() {
+          try {
+            tmp.deleteSync(recursive: true);
+          } catch (_) {}
+        });
 
-      final sub = Directory(p.join(tmp.path, 'sub'))..createSync();
-      File(p.join(tmp.path, 'photo.jpg')).writeAsStringSync('1');
-      File(p.join(sub.path, 'diagram.PNG')).writeAsStringSync('2');
-      File(p.join(tmp.path, 'report.pdf')).writeAsStringSync('3');
-      File(p.join(sub.path, 'notes.docx')).writeAsStringSync('4');
-      File(p.join(tmp.path, 'clip.mp4')).writeAsStringSync('5');
-      File(p.join(sub.path, 'track.mp3')).writeAsStringSync('6');
-      File(p.join(tmp.path, 'bundle.zip')).writeAsStringSync('7');
-      File(p.join(sub.path, 'firmware.bin')).writeAsStringSync('8');
-      File(p.join(tmp.path, 'README')).writeAsStringSync('9');
+        final sub = Directory(p.join(tmp.path, 'sub'))..createSync();
+        File(p.join(tmp.path, 'photo.jpg')).writeAsStringSync('1');
+        File(p.join(sub.path, 'diagram.PNG')).writeAsStringSync('2');
+        File(p.join(tmp.path, 'report.pdf')).writeAsStringSync('3');
+        File(p.join(sub.path, 'notes.docx')).writeAsStringSync('4');
+        File(p.join(tmp.path, 'clip.mp4')).writeAsStringSync('5');
+        File(p.join(sub.path, 'track.mp3')).writeAsStringSync('6');
+        File(p.join(tmp.path, 'bundle.zip')).writeAsStringSync('7');
+        File(p.join(sub.path, 'firmware.bin')).writeAsStringSync('8');
+        File(p.join(tmp.path, 'README')).writeAsStringSync('9');
 
-      final provider = CountFilesProvider();
-      addTearDown(() => provider.dispose());
-      provider.setTargetPath(tmp.path);
+        final provider = CountFilesProvider();
+        addTearDown(() => provider.dispose());
+        provider.setTargetPath(tmp.path);
 
-      Future<void> runAndVerify({
-        required Set<CountFileCategory> categories,
-        required int expectedFiles,
-        required int expectedExcluded,
-      }) async {
-        provider.setAllCategories(false);
-        for (final c in categories) {
-          provider.toggleCategory(c, true);
+        Future<void> runAndVerify({
+          required Set<CountFileCategory> categories,
+          required int expectedFiles,
+          required int expectedExcluded,
+        }) async {
+          provider.setAllCategories(false);
+          for (final c in categories) {
+            provider.toggleCategory(c, true);
+          }
+          await provider.startCounting();
+          await _waitUntil(() => !provider.isCounting);
+          expect(provider.totalFiles, equals(expectedFiles));
+          expect(provider.excludedFiles, equals(expectedExcluded));
+          expect(provider.totalFolders, equals(1));
+          expect(provider.errors, equals(0));
         }
-        await provider.startCounting();
-        await _waitUntil(() => !provider.isCounting);
-        expect(provider.totalFiles, equals(expectedFiles));
-        expect(provider.excludedFiles, equals(expectedExcluded));
-        expect(provider.totalFolders, equals(1));
-        expect(provider.errors, equals(0));
-      }
 
-      await runAndVerify(
-        categories: CountFileCategory.values.toSet(),
-        expectedFiles: 9,
-        expectedExcluded: 0,
-      );
-      await runAndVerify(
-        categories: {CountFileCategory.images},
-        expectedFiles: 2,
-        expectedExcluded: 7,
-      );
-      await runAndVerify(
-        categories: {CountFileCategory.documents},
-        expectedFiles: 2,
-        expectedExcluded: 7,
-      );
-      await runAndVerify(
-        categories: {CountFileCategory.images, CountFileCategory.documents},
-        expectedFiles: 4,
-        expectedExcluded: 5,
-      );
-      await runAndVerify(
-        categories: {CountFileCategory.others},
-        expectedFiles: 2,
-        expectedExcluded: 7,
-      );
-    });
+        await runAndVerify(
+          categories: CountFileCategory.values.toSet(),
+          expectedFiles: 9,
+          expectedExcluded: 0,
+        );
+        await runAndVerify(
+          categories: {CountFileCategory.images},
+          expectedFiles: 2,
+          expectedExcluded: 7,
+        );
+        await runAndVerify(
+          categories: {CountFileCategory.documents},
+          expectedFiles: 2,
+          expectedExcluded: 7,
+        );
+        await runAndVerify(
+          categories: {CountFileCategory.images, CountFileCategory.documents},
+          expectedFiles: 4,
+          expectedExcluded: 5,
+        );
+        await runAndVerify(
+          categories: {CountFileCategory.others},
+          expectedFiles: 2,
+          expectedExcluded: 7,
+        );
+      },
+    );
 
     // Gene - Nov, 26, 2026: Verify Count Files totals size (all & filtered) and Get Folder Size ignores filters and skips per-file logs.
     test(
@@ -217,10 +219,18 @@ void main() {
         });
 
         final sub = Directory(p.join(tmp.path, 'sub'))..createSync();
-        File(p.join(tmp.path, 'photo.jpg')).writeAsBytesSync(List.filled(20, 1));
-        File(p.join(sub.path, 'banner.png')).writeAsBytesSync(List.filled(30, 2));
-        File(p.join(tmp.path, 'report.pdf')).writeAsBytesSync(List.filled(150, 3));
-        File(p.join(sub.path, 'clip.mp4')).writeAsBytesSync(List.filled(800, 4));
+        File(
+          p.join(tmp.path, 'photo.jpg'),
+        ).writeAsBytesSync(List.filled(20, 1));
+        File(
+          p.join(sub.path, 'banner.png'),
+        ).writeAsBytesSync(List.filled(30, 2));
+        File(
+          p.join(tmp.path, 'report.pdf'),
+        ).writeAsBytesSync(List.filled(150, 3));
+        File(
+          p.join(sub.path, 'clip.mp4'),
+        ).writeAsBytesSync(List.filled(800, 4));
 
         final provider = CountFilesProvider();
         addTearDown(() => provider.dispose());
@@ -408,10 +418,7 @@ void main() {
 
         expect(find.byKey(const Key('count_filter_all')), findsOneWidget);
         for (final cat in CountFileCategory.values) {
-          expect(
-            find.byKey(Key('count_filter_${cat.id}')),
-            findsOneWidget,
-          );
+          expect(find.byKey(Key('count_filter_${cat.id}')), findsOneWidget);
         }
         expect(
           find.text('Counting all file types (nothing excluded)'),
@@ -453,7 +460,10 @@ void main() {
         expect(countBtnEnabled.onPressed, isNotNull);
         expect(find.text('Excluded: 0'), findsOneWidget);
         expect(
-          find.textContaining('Counting: Images, Documents', findRichText: true),
+          find.textContaining(
+            'Counting: Images, Documents',
+            findRichText: true,
+          ),
           findsOneWidget,
         );
         expect(
@@ -473,7 +483,10 @@ void main() {
         countProvider.notifyListeners();
         await tester.pump();
 
-        expect(find.byKey(const Key('count_date_range_banner')), findsOneWidget);
+        expect(
+          find.byKey(const Key('count_date_range_banner')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('count_oldest_file_info')), findsOneWidget);
         expect(find.byKey(const Key('count_latest_file_info')), findsOneWidget);
         expect(

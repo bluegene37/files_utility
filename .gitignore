@@ -83,6 +83,8 @@ ftp_settings.json
 ftp_upload_sources.json
 copy_settings.json
 copy_directory_pairs.json
+# Gene - Dec, 3, 2026: Ignore exported profile bundles in the repo root
+*_profile.json
 *.secret
 *.secrets
 *.credentials
