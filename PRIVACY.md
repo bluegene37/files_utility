@@ -1,8 +1,13 @@
 <!-- Gene - Nov, 23, 2026: Add Privacy Policy for Files Utility (Microsoft Store submission requirement) -->
 # Privacy Policy for Files Utility
 
-**Publisher:** genexis.dev  
-**Effective Date:** November 23, 2026
+<!-- **Publisher:** genexis.dev   -->
+<!-- **Effective Date:** November 23, 2026 -->
+<!-- Gene - Dec, 3, 2026: link hosted policy on genexis.dev and update revision date -->
+**Publisher:** [genexis.dev](https://genexis.dev)  
+**Hosted Policy URL:** [https://genexis.dev/privacy](https://genexis.dev/privacy)  
+**Effective Date:** November 23, 2026  
+**Last Updated:** December 3, 2026
 
 **Files Utility** is a desktop file operations utility. We respect your privacy and designed the application to operate completely on your own device and the storage locations you configure.
 
@@ -15,6 +20,8 @@ All application data remains strictly on your local machine:
 - Profiles, transfer/copy/delete/count/FTP configurations, SQLite run history, checkpoint markers, and plaintext run logs are stored locally under your `Documents/FilesUtility/` directory and OS-managed application preferences (`SharedPreferences`).
 - Configured FTP/FTPS/FTPES/SFTP credentials are stored locally on your device in obfuscated form and are masked in run logs and history entries.
 - Exported JSON configuration files exclude usernames and passwords so backups can be shared safely.
+<!-- Gene - Dec, 3, 2026: note optional local Windows server idle check -->
+- On Windows, enabling the optional "Pause when server is busy" setting reads local Windows SMB and IIS performance counters strictly on-device to pause or resume runs; no readings are transmitted externally.
 
 ## 3. Network Access & External Connections
 - **User-configured servers & shares:** Network connections are made only when you explicitly run or test operations against local network/SMB/NAS shares or FTP/FTPS/FTPES/SFTP servers that you configure.
@@ -26,5 +33,8 @@ All application data remains strictly on your local machine:
 You retain full control over all locally stored files. You may delete individual profiles inside the app or remove the `Documents/FilesUtility/` folder and uninstall the application at any time to permanently erase all local data.
 
 ## 5. Contact & Support
-If you have questions about this privacy policy or Files Utility, please open an issue on the project repository:  
+<!-- If you have questions about this privacy policy or Files Utility, please open an issue on the project repository:   -->
+<!-- [https://github.com/bluegene37/files_utility/issues](https://github.com/bluegene37/files_utility/issues) -->
+<!-- Gene - Dec, 3, 2026: reference genexis.dev privacy page alongside GitHub issues -->
+You can view the live hosted version of this policy at [https://genexis.dev/privacy](https://genexis.dev/privacy). If you have questions about this privacy policy or Files Utility, please open an issue on the project repository:  
 [https://github.com/bluegene37/files_utility/issues](https://github.com/bluegene37/files_utility/issues)

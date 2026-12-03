@@ -196,6 +196,8 @@ Full release policies, versioning rules, and signing details are documented in [
 - **100% Offline & Local**: Files Utility operates completely on your local machine and local networks.
 - **Zero Telemetry**: No analytics, telemetry, tracking tokens, or user data are ever collected or transmitted over the internet.
 - **Direct Filesystem Operations**: All SQLite databases, log records, and temporary files remain exclusively in your local `Documents/FilesUtility/` directory.
+<!-- Gene - Dec, 3, 2026: link hosted privacy policy on genexis.dev -->
+- **Privacy Policy**: Published at [https://genexis.dev/privacy](https://genexis.dev/privacy) (mirrored in [PRIVACY.md](PRIVACY.md)).
 
 ---
 
@@ -209,4 +211,6 @@ Contributions, bug reports, and feature proposals are welcome! Please read our [
 
 This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
 
-Developed & maintained by [genexis.dev](https://github.com/bluegene37).
+<!-- Developed & maintained by [genexis.dev](https://github.com/bluegene37). -->
+<!-- Gene - Dec, 3, 2026: point genexis.dev credit link to the site -->
+Developed & maintained by [genexis.dev](https://genexis.dev) ([GitHub](https://github.com/bluegene37)).

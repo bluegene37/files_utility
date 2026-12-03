@@ -275,7 +275,9 @@ $env:MSSTORE_PUBLISHER = "CN=<YOUR-PUBLISHER-GUID>"
 #### Partner Center Pre-Submission Checks
 - **WACK Verification:** On Windows, run the **Windows App Certification Kit (WACK)** against the built release/package before uploading to Partner Center.
 - **`runFullTrust` Justification:** Flutter Windows desktop apps automatically declare the `runFullTrust` restricted capability. Provide a clear explanation in Partner Center notes explaining that Files Utility is a Win32 desktop utility built with Flutter that performs user-initiated operations across local drives, NAS/SMB shares, and FTP/SFTP servers.
-- **Privacy Policy URL:** Link to [`PRIVACY.md`](PRIVACY.md) (`https://github.com/bluegene37/files_utility/blob/main/PRIVACY.md`).
+<!-- - **Privacy Policy URL:** Link to [`PRIVACY.md`](PRIVACY.md) (`https://github.com/bluegene37/files_utility/blob/main/PRIVACY.md`). -->
+<!-- Gene - Dec, 3, 2026: point Store privacy policy URL to genexis.dev/privacy -->
+- **Privacy Policy URL:** Use `https://genexis.dev/privacy` (repo mirror in [`PRIVACY.md`](PRIVACY.md)).
 
 ### macOS Disk Image (.dmg)
 ```bash

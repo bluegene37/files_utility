@@ -701,8 +701,11 @@ class UserManualData {
         ),
         ManualSection(
           title: 'Local Database & Storage Locations',
+          // Gene - Dec, 3, 2026: include genexis.dev privacy policy URL in manual
+          // description:
+          //     'Files Utility stores all user data locally on your system in the Application Support directory (under standard OS path conventions). No telemetry or file paths are ever transmitted over the network.',
           description:
-              'Files Utility stores all user data locally on your system in the Application Support directory (under standard OS path conventions). No telemetry or file paths are ever transmitted over the network.',
+              'Files Utility stores all user data locally on your system in the Application Support directory (under standard OS path conventions). No telemetry or file paths are ever transmitted over the network. Privacy policy: https://genexis.dev/privacy',
           tags: ['storage-paths', 'privacy', 'sqlite'],
         ),
         ManualSection(

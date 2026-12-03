@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<!-- Gene - Dec, 3, 2026: Add v1.2.7 changelog entry -->
+## [1.2.7] - 2026-12-03
+
+### Added
+- **Windows Server Incoming-Activity Idle Gate**: Added a `Pause when server is busy` Switch toggle, quiet-wait cooldown selector (`1`–`30 min`), sensitivity presets (`High` / `Normal` / `Low`), and a main-screen status pill across Transfer, Copy, and FTP. Queries Windows Server incoming SMB/IIS PDH counters (`pdh.dll`) without Admin elevation so jobs wait before starting and pause mid-run when client/website traffic is active.
+- **Scrollable Profile Table & Scoped Import/Export**: Added a searchable, scrollable profile management table with rename, pin, and credential-free Profile Bundle JSON import/export.
+
+### Changed
+- **Drift SQLite Persistence**: Migrated local configuration and run history storage from `sqflite` to Drift + `sqlite3` with automatic v1-to-v2 schema and history migration.
+
+### Fixed
+- **Rust Lifecycle & Scheduler Responsiveness**: Prevented UI freezes during native Rust engine stop/destroy and fixed scheduled re-run deadlock edge cases.
+
 <!-- Gene - Nov, 26, 2026: Added v1.2.5 changelog entry covering native Rust engines and Count Files enhancements -->
 ## [1.2.5] - 2026-11-26
 
