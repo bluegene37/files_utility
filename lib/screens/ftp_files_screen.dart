@@ -1109,6 +1109,15 @@ class _FtpFilesScreenState extends State<FtpFilesScreen> {
                   color: context.warningColor,
                   emphasized: true,
                 ),
+              // Gene - Dec, 3, 2026: Show ServerIdleStatusPill in FTP settings strip when enabled.
+              if (provider.pauseOnServerActivity)
+                ServerIdleStatusPill(
+                  keyPrefix: 'ftp',
+                  idleMinutes: provider.serverIdleMinutes,
+                  sensitivity: provider.serverActivitySensitivity,
+                  isPausedForServerActivity: provider.isPausedForServerActivity,
+                  accentColor: accentColor,
+                ),
             ],
           ),
         ),

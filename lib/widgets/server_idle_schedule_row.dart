@@ -51,20 +51,27 @@ class ServerIdleScheduleRow extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  width: 24,
-                  height: 24,
-                  child: Checkbox(
-                    key: Key('${keyPrefix}_pause_on_server_activity_checkbox'),
-                    value: enabled,
-                    onChanged: disabled
-                        ? null
-                        : (val) => onEnabledChanged(val ?? false),
-                    visualDensity: VisualDensity.compact,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                // Gene - Dec, 3, 2026: Use a Switch toggle instead of Checkbox for server activity gating.
+                // SizedBox(
+                //   width: 24,
+                //   height: 24,
+                //   child: Checkbox(
+                //     key: Key('${keyPrefix}_pause_on_server_activity_checkbox'),
+                //     value: enabled,
+                //     onChanged: disabled
+                //         ? null
+                //         : (val) => onEnabledChanged(val ?? false),
+                //     visualDensity: VisualDensity.compact,
+                //     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                //   ),
+                // ),
+                Switch(
+                  key: Key('${keyPrefix}_pause_on_server_activity_switch'),
+                  value: enabled,
+                  onChanged: disabled ? null : onEnabledChanged,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Text(
                   'Pause when server is busy',
                   style: TextStyle(
@@ -167,6 +174,78 @@ class ServerIdleScheduleRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+// Gene - Dec, 3, 2026: Compact main-screen status pill for active server monitoring and busy pauses.
+class ServerIdleStatusPill extends StatelessWidget {
+  final String keyPrefix;
+  final int idleMinutes;
+  final ServerActivitySensitivity sensitivity;
+  final bool isPausedForServerActivity;
+  final Color accentColor;
+
+  const ServerIdleStatusPill({
+    super.key,
+    required this.keyPrefix,
+    required this.idleMinutes,
+    required this.sensitivity,
+    required this.isPausedForServerActivity,
+    required this.accentColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final clampedMinutes = idleMinutes.clamp(1, 60);
+    final Color pillColor = isPausedForServerActivity
+        ? context.warningColor
+        : accentColor;
+    final IconData icon = isPausedForServerActivity
+        ? Icons.pause_circle_outline
+        : Icons.monitor_heart_outlined;
+    final String label = isPausedForServerActivity
+        ? 'Server Busy • Wait ${clampedMinutes}m'
+        : 'Server Monitor: ${clampedMinutes}m (${sensitivity.label})';
+
+    return Container(
+      key: Key('${keyPrefix}_server_idle_status_pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: isPausedForServerActivity
+            ? context.warningColor.withValues(
+                alpha: context.isDarkMode ? 0.16 : 0.12,
+              )
+            : context.cardBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: pillColor.withValues(alpha: context.isDarkMode ? 0.45 : 0.4),
+        ),
+        boxShadow: NeumorphicTheme.softShadows(
+          context,
+          distance: 1.5,
+          blur: 3.0,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: pillColor),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: pillColor,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

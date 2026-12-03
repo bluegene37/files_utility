@@ -328,6 +328,26 @@ class CopyFilesScreen extends StatelessWidget {
                                       ),
                                     ],
                                   ),
+                                  // Gene - Dec, 3, 2026: Show ServerIdleStatusPill on Copy screen when enabled.
+                                  if (provider.pauseOnServerActivity) ...[
+                                    const SizedBox(height: 8),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        ServerIdleStatusPill(
+                                          keyPrefix: 'copy',
+                                          idleMinutes:
+                                              provider.serverIdleMinutes,
+                                          sensitivity: provider
+                                              .serverActivitySensitivity,
+                                          isPausedForServerActivity: provider
+                                              .isPausedForServerActivity,
+                                          accentColor: context.copyAccent,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),

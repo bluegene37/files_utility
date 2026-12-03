@@ -819,21 +819,26 @@ void main() {
       await tester.pumpWidget(buildIdleHome());
       await tester.pumpAndSettle();
 
+      final statusPillFinder = find.byKey(
+        Key('${keyPrefix}_server_idle_status_pill'),
+      );
+      expect(statusPillFinder, findsNothing);
+
       final advFinder = find.text('Advanced Settings');
       await tester.ensureVisible(advFinder);
       await tester.pumpAndSettle();
       await tester.tap(advFinder);
       await tester.pumpAndSettle();
 
-      final checkboxFinder = find.byKey(
-        Key('${keyPrefix}_pause_on_server_activity_checkbox'),
+      final switchFinder = find.byKey(
+        Key('${keyPrefix}_pause_on_server_activity_switch'),
       );
-      await tester.ensureVisible(checkboxFinder);
+      await tester.ensureVisible(switchFinder);
       await tester.pumpAndSettle();
-      expect(checkboxFinder, findsOneWidget);
+      expect(switchFinder, findsOneWidget);
       expect(getEnabled(), isFalse);
 
-      await tester.tap(checkboxFinder);
+      await tester.tap(switchFinder);
       await tester.pumpAndSettle();
       expect(getEnabled(), isTrue);
 
@@ -863,22 +868,28 @@ void main() {
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
 
-      // Verify controls lock when provider is processing.
+      expect(statusPillFinder, findsOneWidget);
+      expect(find.text('Server Monitor: 10m (High)'), findsOneWidget);
+
+      // Verify controls lock when provider is processing and pill reflects busy state.
       await tester.pumpWidget(buildLockedHome());
       await tester.pump();
+      expect(statusPillFinder, findsOneWidget);
+      expect(find.text('Server Busy • Wait 5m'), findsOneWidget);
+
       final advLocked = find.text('Advanced Settings');
       await tester.ensureVisible(advLocked);
       await tester.pump();
       await tester.tap(advLocked);
       await tester.pump(const Duration(milliseconds: 300));
 
-      final lockedCheckbox = find.byKey(
-        Key('${keyPrefix}_pause_on_server_activity_checkbox'),
+      final lockedSwitch = find.byKey(
+        Key('${keyPrefix}_pause_on_server_activity_switch'),
       );
-      await tester.ensureVisible(lockedCheckbox);
+      await tester.ensureVisible(lockedSwitch);
       await tester.pump();
-      final cb = tester.widget<Checkbox>(lockedCheckbox);
-      expect(cb.onChanged, isNull);
+      final sw = tester.widget<Switch>(lockedSwitch);
+      expect(sw.onChanged, isNull);
 
       await tester.tap(find.text('Done'));
       await tester.pump(const Duration(milliseconds: 300));
@@ -892,6 +903,7 @@ void main() {
           final theme = ThemeProvider(persistSettings: false);
           final lockedProvider = TransferFilesProvider(persistSettings: false)
             ..pauseOnServerActivity = true
+            ..isPausedForServerActivity = true
             ..isProcessing = true
             ..isPaused = true
             ..currentStatus = '⏸ Server busy — waiting until idle...';
@@ -932,6 +944,7 @@ void main() {
           final theme = ThemeProvider(persistSettings: false);
           final lockedProvider = CopyFilesProvider(persistSettings: false)
             ..pauseOnServerActivity = true
+            ..isPausedForServerActivity = true
             ..isProcessing = true
             ..isPaused = true
             ..currentStatus = '⏸ Server busy — waiting until idle...';
@@ -973,6 +986,7 @@ void main() {
           final history = HistoryProvider(loadOnInit: false);
           final lockedProvider = FtpFilesProvider(persistSettings: false)
             ..pauseOnServerActivity = true
+            ..isPausedForServerActivity = true
             ..isScheduleArmed = true
             ..nextScheduledRun = DateTime(2026, 12, 4, 19, 0);
           addTearDown(() {

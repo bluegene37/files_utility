@@ -386,9 +386,14 @@ class TransferFilesScreen extends StatelessWidget {
                                       ),
                                     ],
                                   ),
+                                  // Gene - Dec, 3, 2026: Show ServerIdleStatusPill in Transfer summary chips when monitoring is on.
+                                  // if (provider.enableDateRange ||
+                                  //     provider.enableAgeFilter ||
+                                  //     provider.excludeSubfolders) ...[
                                   if (provider.enableDateRange ||
                                       provider.enableAgeFilter ||
-                                      provider.excludeSubfolders) ...[
+                                      provider.excludeSubfolders ||
+                                      provider.pauseOnServerActivity) ...[
                                     const SizedBox(height: 8),
                                     Wrap(
                                       spacing: 8,
@@ -526,6 +531,18 @@ class TransferFilesScreen extends StatelessWidget {
                                                 ),
                                               ],
                                             ),
+                                          ),
+                                        // Gene - Dec, 3, 2026: Display server activity monitor pill when enabled.
+                                        if (provider.pauseOnServerActivity)
+                                          ServerIdleStatusPill(
+                                            keyPrefix: 'transfer',
+                                            idleMinutes:
+                                                provider.serverIdleMinutes,
+                                            sensitivity: provider
+                                                .serverActivitySensitivity,
+                                            isPausedForServerActivity: provider
+                                                .isPausedForServerActivity,
+                                            accentColor: context.primaryAccent,
                                           ),
                                       ],
                                     ),
