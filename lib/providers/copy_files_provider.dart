@@ -15,6 +15,8 @@ import '../services/local_db_service.dart';
 import '../services/rust_file_engines.dart';
 import '../models/run_record.dart';
 import '../services/global_db_service.dart';
+// Gene - Dec, 3, 2026: Import server activity monitor for idle gating on Windows servers.
+import '../services/server_activity_monitor.dart';
 
 // Gene - Nov, 25, 2026: Commented out Dart isolate DTOs after migrating Copy to Rust copy_engine.
 // class _IsolateProgress {
@@ -304,6 +306,16 @@ class CopyFilesProvider with ChangeNotifier {
   // 'stop' = fully stop when done.
   String onCompletionAction = 'pause'; // 'pause' or 'stop'
 
+  // Gene - Dec, 3, 2026: Server idle gate settings and state to wait on incoming traffic.
+  bool pauseOnServerActivity = false;
+  int serverIdleMinutes = 5;
+  ServerActivitySensitivity serverActivitySensitivity =
+      ServerActivitySensitivity.normal;
+  bool isPausedForServerActivity = false;
+  bool _pausedOutsideTimeWindow = false;
+  bool _scheduleEvalInFlight = false;
+  final ServerIdleGate _serverIdleGate;
+
   bool isProcessing = false;
   List<String> logs = [];
   String currentStatus = 'Idle';
@@ -361,11 +373,27 @@ class CopyFilesProvider with ChangeNotifier {
   final DateTime Function() _nowProvider;
   bool _isDisposed = false;
 
+  // Gene - Dec, 3, 2026: Accept optional ServerActivitySampler for deterministic testing.
+  // CopyFilesProvider({
+  //   bool persistSettings = true,
+  //   DateTime Function()? nowProvider,
+  // }) : _persistSettings = persistSettings,
+  //      _nowProvider = nowProvider ?? DateTime.now {
+  //   if (_persistSettings) {
+  //     _loadSettings();
+  //     LocalDbService().addListener(_onProfileChanged);
+  //   }
+  // }
   CopyFilesProvider({
     bool persistSettings = true,
     DateTime Function()? nowProvider,
+    ServerActivitySampler? serverActivitySampler,
   }) : _persistSettings = persistSettings,
-       _nowProvider = nowProvider ?? DateTime.now {
+       _nowProvider = nowProvider ?? DateTime.now,
+       _serverIdleGate = ServerIdleGate(
+         sampler: serverActivitySampler,
+         nowProvider: nowProvider,
+       ) {
     if (_persistSettings) {
       _loadSettings();
       LocalDbService().addListener(_onProfileChanged);
@@ -383,6 +411,28 @@ class CopyFilesProvider with ChangeNotifier {
     }
   }
 
+  // Gene - Dec, 3, 2026: Dispose server idle gate alongside timers and active workers.
+  // @override
+  // void dispose() {
+  //   _isDisposed = true;
+  //   if (_persistSettings) {
+  //     LocalDbService().removeListener(_onProfileChanged);
+  //   }
+  //   _scheduleTimer?.cancel();
+  //   _completionRescheduleTimer?.cancel();
+  //   for (final worker in _activeWorkers) {
+  //     // Gene - Nov, 25, 2026: Dispose native RustCopyJob and pollTimer instead of Dart isolate.
+  //     // worker.isolate.kill(priority: Isolate.immediate);
+  //     // worker.subscription.cancel();
+  //     // worker.receivePort.close();
+  //     worker.pollTimer?.cancel();
+  //     worker.pollTimer = null;
+  //     worker.job.stop();
+  //     worker.job.dispose();
+  //   }
+  //   _activeWorkers.clear();
+  //   super.dispose();
+  // }
   @override
   void dispose() {
     _isDisposed = true;
@@ -392,16 +442,13 @@ class CopyFilesProvider with ChangeNotifier {
     _scheduleTimer?.cancel();
     _completionRescheduleTimer?.cancel();
     for (final worker in _activeWorkers) {
-      // Gene - Nov, 25, 2026: Dispose native RustCopyJob and pollTimer instead of Dart isolate.
-      // worker.isolate.kill(priority: Isolate.immediate);
-      // worker.subscription.cancel();
-      // worker.receivePort.close();
       worker.pollTimer?.cancel();
       worker.pollTimer = null;
       worker.job.stop();
       worker.job.dispose();
     }
     _activeWorkers.clear();
+    _serverIdleGate.dispose();
     super.dispose();
   }
 
@@ -492,6 +539,13 @@ class CopyFilesProvider with ChangeNotifier {
 
     onCompletionAction = db.getString('copy_onCompletionAction') ?? 'pause';
 
+    // Gene - Dec, 3, 2026: Load server idle gate settings for Copy.
+    pauseOnServerActivity = db.getBool('copy_pauseOnServerActivity') ?? false;
+    serverIdleMinutes = (db.getInt('copy_serverIdleMinutes') ?? 5).clamp(1, 60);
+    serverActivitySensitivity = ServerActivitySensitivity.fromStorage(
+      db.getString('copy_serverActivitySensitivity'),
+    );
+
     notifyListeners();
   }
 
@@ -544,6 +598,14 @@ class CopyFilesProvider with ChangeNotifier {
     await db.setString('copy_directoryPairs', pairsJson);
 
     await db.setString('copy_onCompletionAction', onCompletionAction);
+
+    // Gene - Dec, 3, 2026: Persist server idle gate settings for Copy.
+    await db.setBool('copy_pauseOnServerActivity', pauseOnServerActivity);
+    await db.setInt('copy_serverIdleMinutes', serverIdleMinutes);
+    await db.setString(
+      'copy_serverActivitySensitivity',
+      serverActivitySensitivity.name,
+    );
   }
 
   String? _sanitizePath(String? path) {
@@ -814,6 +876,10 @@ class CopyFilesProvider with ChangeNotifier {
         'runToMinute': runToTime.minute,
         'runDays': {for (int d = 1; d <= 7; d++) '$d': runDays[d] ?? false},
         'onCompletionAction': onCompletionAction,
+        // Gene - Dec, 3, 2026: Export server idle gate settings in Copy JSON.
+        'pauseOnServerActivity': pauseOnServerActivity,
+        'serverIdleMinutes': serverIdleMinutes,
+        'serverActivitySensitivity': serverActivitySensitivity.name,
       },
     };
   }
@@ -1031,13 +1097,28 @@ class CopyFilesProvider with ChangeNotifier {
       if (action == 'pause' || action == 'stop') {
         onCompletionAction = action as String;
       }
+      // Gene - Dec, 3, 2026: Import server idle gate settings with safe defaults for older JSON files.
+      if (schedule.containsKey('pauseOnServerActivity')) {
+        pauseOnServerActivity =
+            schedule['pauseOnServerActivity'] as bool? ?? pauseOnServerActivity;
+      } else {
+        pauseOnServerActivity = false;
+      }
+      final rawIdleMinutes = (schedule['serverIdleMinutes'] as num?)?.toInt();
+      serverIdleMinutes = rawIdleMinutes != null
+          ? rawIdleMinutes.clamp(1, 60)
+          : 5;
+      final rawSensitivity = schedule['serverActivitySensitivity'];
+      serverActivitySensitivity = rawSensitivity is String
+          ? ServerActivitySensitivity.fromStorage(rawSensitivity)
+          : ServerActivitySensitivity.normal;
     }
 
     _saveSettings();
     final msg = 'Imported Copy settings (${directoryPairs.length} pair(s)).';
     _addLog('📥 $msg');
     notifyListeners();
-    _evaluateSchedule();
+    unawaited(_evaluateSchedule());
     return msg;
   }
 
@@ -1131,6 +1212,40 @@ class CopyFilesProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // Gene - Dec, 3, 2026: Setters for Copy server idle gate configuration.
+  void setPauseOnServerActivity(bool val) {
+    pauseOnServerActivity = val;
+    if (!val) {
+      _serverIdleGate.reset();
+    }
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  void setServerIdleMinutes(int minutes) {
+    serverIdleMinutes = minutes.clamp(1, 60);
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  void setServerActivitySensitivity(ServerActivitySensitivity val) {
+    serverActivitySensitivity = val;
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  @visibleForTesting
+  Future<void> evaluateScheduleForTest() => _evaluateSchedule();
+
   /// Checks if there is any saved progress.
   bool get hasSavedProgress {
     for (int i = 0; i < 20; i++) {
@@ -1158,6 +1273,10 @@ class CopyFilesProvider with ChangeNotifier {
     _completionRescheduleTimer = null;
 
     isPaused = false;
+    // Gene - Dec, 3, 2026: Clear server idle gate state when Copy stops.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
     currentStatus = '⛔ Stopped. Progress saved — will resume on next start.';
     _addLog(
       '⛔ Stopped by user. Progress saved — next start will resume where it left off.',
@@ -1229,81 +1348,207 @@ class CopyFilesProvider with ChangeNotifier {
     }
   }
 
-  void _evaluateSchedule() {
-    // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
-    // if (!isProcessing) return;
-    if (!isProcessing || _completionRescheduleTimer != null) return;
+  // Gene - Dec, 3, 2026: Gate Copy runs on incoming server activity and keep todayOnly workers paused instead of restarting.
+  // void _evaluateSchedule() {
+  //   // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
+  //   // if (!isProcessing) return;
+  //   if (!isProcessing || _completionRescheduleTimer != null) return;
+  //
+  //   bool inWindow = _isCurrentlyInTimeWindow();
+  //
+  //   if (inWindow && isPaused) {
+  //     // Gene - Dec, 2, 2026: Reset isProcessing and cancel _scheduleTimer before restarting
+  //     // with refreshed Today/Yesterday dates so startProcessing() does not abort on re-entrancy.
+  //     // if (todayOnly || yesterdayOnly) {
+  //     //   _addLog('⏳ Time window reached. Restarting with updated dates...');
+  //     //   _killAllWorkers();
+  //     //   isPaused = false;
+  //     //   // startProcessing will call _applyQuickDateFilter() and spawn new isolates.
+  //     //   startProcessing();
+  //     //   return;
+  //     // }
+  //     if (todayOnly || yesterdayOnly) {
+  //       _addLog('⏳ Time window reached. Restarting with updated dates...');
+  //       _killAllWorkers();
+  //       _scheduleTimer?.cancel();
+  //       _scheduleTimer = null;
+  //       isProcessing = false;
+  //       isPaused = false;
+  //       notifyListeners();
+  //       startProcessing();
+  //       return;
+  //     }
+  //
+  //     if (_activeWorkers.isEmpty) {
+  //       // Workers haven't been spawned yet (started outside the time window).
+  //       // Now that we're inside the window, spawn them.
+  //       isPaused = false;
+  //       currentStatus = '⏳ Copying...';
+  //       _addLog('⏳ Time window reached. Starting copy...');
+  //       notifyListeners();
+  //       _startCurrentGroup();
+  //       return;
+  //     }
+  //
+  //     // Resume all paused workers
+  //     for (final w in _activeWorkers) {
+  //       // Gene - Nov, 25, 2026: Resume native RustCopyJob.
+  //       // if (w.isPaused && w.pauseCapability != null) {
+  //       //   w.isolate.resume(w.pauseCapability!);
+  //       //   w.isPaused = false;
+  //       // }
+  //       if (w.isPaused) {
+  //         w.job.resume();
+  //         w.isPaused = false;
+  //       }
+  //     }
+  //     isPaused = false;
+  //     currentStatus = '⏳ Copying...';
+  //     _addLog('⏳ Time window reached. Resuming copy...');
+  //     notifyListeners();
+  //   } else if (!inWindow && !isPaused) {
+  //     if (_activeWorkers.isEmpty) return; // Nothing to pause yet
+  //     // Pause all active workers
+  //     for (final w in _activeWorkers) {
+  //       // Gene - Nov, 25, 2026: Pause native RustCopyJob.
+  //       // if (!w.isPaused) {
+  //       //   w.pauseCapability = w.isolate.pause();
+  //       //   w.isPaused = true;
+  //       // }
+  //       if (!w.isPaused) {
+  //         w.job.pause();
+  //         w.isPaused = true;
+  //       }
+  //     }
+  //     isPaused = true;
+  //     currentStatus = '⏸ Waiting for time window...';
+  //     _addLog('⏸ Outside allowed time window. Paused until next run window.');
+  //     notifyListeners();
+  //   }
+  // }
+  Future<void> _evaluateSchedule() async {
+    if (_isDisposed ||
+        !isProcessing ||
+        _completionRescheduleTimer != null ||
+        _scheduleEvalInFlight) {
+      return;
+    }
 
-    bool inWindow = _isCurrentlyInTimeWindow();
+    _scheduleEvalInFlight = true;
+    try {
+      final bool inWindow = _isCurrentlyInTimeWindow();
 
-    if (inWindow && isPaused) {
-      // Gene - Dec, 2, 2026: Reset isProcessing and cancel _scheduleTimer before restarting
-      // with refreshed Today/Yesterday dates so startProcessing() does not abort on re-entrancy.
-      // if (todayOnly || yesterdayOnly) {
-      //   _addLog('⏳ Time window reached. Restarting with updated dates...');
-      //   _killAllWorkers();
-      //   isPaused = false;
-      //   // startProcessing will call _applyQuickDateFilter() and spawn new isolates.
-      //   startProcessing();
-      //   return;
-      // }
-      if (todayOnly || yesterdayOnly) {
-        _addLog('⏳ Time window reached. Restarting with updated dates...');
-        _killAllWorkers();
-        _scheduleTimer?.cancel();
-        _scheduleTimer = null;
-        isProcessing = false;
-        isPaused = false;
-        notifyListeners();
-        startProcessing();
+      if (!inWindow) {
+        if (!isPaused || !_pausedOutsideTimeWindow) {
+          _serverIdleGate.reset();
+          for (final w in _activeWorkers) {
+            if (!w.isPaused) {
+              w.job.pause();
+              w.isPaused = true;
+            }
+          }
+          isPaused = true;
+          isPausedForServerActivity = false;
+          _pausedOutsideTimeWindow = true;
+          currentStatus = '⏸ Waiting for time window...';
+          _addLog(
+            '⏸ Outside allowed time window. Paused until next run window.',
+          );
+          notifyListeners();
+        }
         return;
       }
 
-      if (_activeWorkers.isEmpty) {
-        // Workers haven't been spawned yet (started outside the time window).
-        // Now that we're inside the window, spawn them.
+      if (pauseOnServerActivity) {
+        final eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+        if (_isDisposed ||
+            !isProcessing ||
+            _completionRescheduleTimer != null) {
+          return;
+        }
+        if (eval.warningMessage != null) {
+          _addLog(eval.warningMessage!);
+          unawaited(_fileLogger.info('Copy', eval.warningMessage!));
+        }
+        if (eval.shouldPause) {
+          final wasPausedForServer = isPausedForServerActivity;
+          for (final w in _activeWorkers) {
+            if (!w.isPaused) {
+              w.job.pause();
+              w.isPaused = true;
+            }
+          }
+          isPaused = true;
+          isPausedForServerActivity = true;
+          _pausedOutsideTimeWindow = false;
+          currentStatus = ServerIdleGate.formatWaitingStatus(
+            eval,
+            idleMinutes: serverIdleMinutes,
+          );
+          if (eval.enteredBusy || !wasPausedForServer) {
+            final msg =
+                '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Paused until quiet for ${serverIdleMinutes}m.';
+            _addLog(msg);
+            unawaited(_fileLogger.info('Copy', msg));
+          }
+          notifyListeners();
+          return;
+        }
+      } else if (isPausedForServerActivity) {
+        _serverIdleGate.reset();
+      }
+
+      if (isPaused) {
+        if ((todayOnly || yesterdayOnly) && _pausedOutsideTimeWindow) {
+          _addLog('⏳ Time window reached. Restarting with updated dates...');
+          _killAllWorkers();
+          _scheduleTimer?.cancel();
+          _scheduleTimer = null;
+          isProcessing = false;
+          isPaused = false;
+          isPausedForServerActivity = false;
+          _pausedOutsideTimeWindow = false;
+          notifyListeners();
+          unawaited(startProcessing());
+          return;
+        }
+
+        final wasServerPaused = isPausedForServerActivity;
         isPaused = false;
+        isPausedForServerActivity = false;
+        _pausedOutsideTimeWindow = false;
+
+        if (_activeWorkers.isEmpty) {
+          currentStatus = '⏳ Copying...';
+          final startMsg = wasServerPaused
+              ? '▶️ Server idle for ${serverIdleMinutes}m. Starting copy...'
+              : '⏳ Time window reached. Starting copy...';
+          _addLog(startMsg);
+          unawaited(_fileLogger.info('Copy', startMsg));
+          notifyListeners();
+          await _startCurrentGroup();
+          return;
+        }
+
+        for (final w in _activeWorkers) {
+          if (w.isPaused) {
+            w.job.resume();
+            w.isPaused = false;
+          }
+        }
         currentStatus = '⏳ Copying...';
-        _addLog('⏳ Time window reached. Starting copy...');
+        final resumeMsg = wasServerPaused
+            ? '▶️ Server idle for ${serverIdleMinutes}m. Resuming copy...'
+            : '⏳ Time window reached. Resuming copy...';
+        _addLog(resumeMsg);
+        unawaited(_fileLogger.info('Copy', resumeMsg));
         notifyListeners();
-        _startCurrentGroup();
-        return;
       }
-
-      // Resume all paused workers
-      for (final w in _activeWorkers) {
-        // Gene - Nov, 25, 2026: Resume native RustCopyJob.
-        // if (w.isPaused && w.pauseCapability != null) {
-        //   w.isolate.resume(w.pauseCapability!);
-        //   w.isPaused = false;
-        // }
-        if (w.isPaused) {
-          w.job.resume();
-          w.isPaused = false;
-        }
-      }
-      isPaused = false;
-      currentStatus = '⏳ Copying...';
-      _addLog('⏳ Time window reached. Resuming copy...');
-      notifyListeners();
-    } else if (!inWindow && !isPaused) {
-      if (_activeWorkers.isEmpty) return; // Nothing to pause yet
-      // Pause all active workers
-      for (final w in _activeWorkers) {
-        // Gene - Nov, 25, 2026: Pause native RustCopyJob.
-        // if (!w.isPaused) {
-        //   w.pauseCapability = w.isolate.pause();
-        //   w.isPaused = true;
-        // }
-        if (!w.isPaused) {
-          w.job.pause();
-          w.isPaused = true;
-        }
-      }
-      isPaused = true;
-      currentStatus = '⏸ Waiting for time window...';
-      _addLog('⏸ Outside allowed time window. Paused until next run window.');
-      notifyListeners();
+    } finally {
+      _scheduleEvalInFlight = false;
     }
   }
 
@@ -1383,6 +1628,11 @@ class CopyFilesProvider with ChangeNotifier {
     final waitDuration = nextRun.difference(now);
     final formattedNext = DateFormat('dd/MM/yyyy HH:mm').format(nextRun);
 
+    // Gene - Dec, 3, 2026: Reset server idle gate state before arming next Copy schedule.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
+
     isPaused = true;
     currentStatus = '🏁 Completed. Next run at $formattedNext';
     _addLog(
@@ -1396,6 +1646,8 @@ class CopyFilesProvider with ChangeNotifier {
       _addLog('⏳ Scheduled time reached. Starting new run...');
       isProcessing = false;
       isPaused = false;
+      isPausedForServerActivity = false;
+      _pausedOutsideTimeWindow = false;
       notifyListeners();
       startProcessing();
     });
@@ -1950,6 +2202,10 @@ class CopyFilesProvider with ChangeNotifier {
     errors = 0;
     filesScanned = 0;
     isPaused = false;
+    // Gene - Dec, 3, 2026: Reset server idle gate state at the start of a Copy run.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
     notifyListeners();
 
     final dateFormat = DateFormat('dd/MM/yyyy');
@@ -1968,6 +2224,12 @@ class CopyFilesProvider with ChangeNotifier {
           '${runToTime.hour.toString().padLeft(2, '0')}:${runToTime.minute.toString().padLeft(2, '0')}';
       _addLog('  Run window: $formattedFrom – $formattedTo');
     }
+    // Gene - Dec, 3, 2026: Log Copy server idle gate config when enabled.
+    if (pauseOnServerActivity) {
+      _addLog(
+        '  Server idle gate: Enabled (wait ${serverIdleMinutes}m quiet, sensitivity: ${serverActivitySensitivity.label})',
+      );
+    }
 
     await _fileLogger.logRunStart(
       operation: 'Copy',
@@ -1976,20 +2238,68 @@ class CopyFilesProvider with ChangeNotifier {
     );
 
     // Setup periodic schedule evaluation
+    // Gene - Dec, 3, 2026: Check time window and incoming server activity before starting workers.
+    // _scheduleTimer?.cancel();
+    // _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    //   _evaluateSchedule();
+    // });
+    //
+    // // Check if we're inside the time window before spawning workers.
+    // // If outside, set paused and wait — the periodic timer will start
+    // // workers when the window opens.
+    // if (!_isCurrentlyInTimeWindow()) {
+    //   isPaused = true;
+    //   currentStatus = '⏸ Waiting for time window...';
+    //   _addLog('⏸ Outside allowed time window. Waiting to start...');
+    //   notifyListeners();
+    //   return;
+    // }
     _scheduleTimer?.cancel();
     _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      _evaluateSchedule();
+      unawaited(_evaluateSchedule());
     });
 
-    // Check if we're inside the time window before spawning workers.
-    // If outside, set paused and wait — the periodic timer will start
-    // workers when the window opens.
     if (!_isCurrentlyInTimeWindow()) {
       isPaused = true;
+      isPausedForServerActivity = false;
+      _pausedOutsideTimeWindow = true;
       currentStatus = '⏸ Waiting for time window...';
       _addLog('⏸ Outside allowed time window. Waiting to start...');
       notifyListeners();
       return;
+    }
+
+    if (pauseOnServerActivity) {
+      late final ServerIdleEvaluation eval;
+      _scheduleEvalInFlight = true;
+      try {
+        eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+      } finally {
+        _scheduleEvalInFlight = false;
+      }
+      if (_isDisposed || !isProcessing) return;
+      if (eval.warningMessage != null) {
+        _addLog(eval.warningMessage!);
+        await _fileLogger.info('Copy', eval.warningMessage!);
+      }
+      if (eval.shouldPause) {
+        isPaused = true;
+        isPausedForServerActivity = true;
+        _pausedOutsideTimeWindow = false;
+        currentStatus = ServerIdleGate.formatWaitingStatus(
+          eval,
+          idleMinutes: serverIdleMinutes,
+        );
+        final waitMsg =
+            '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Waiting until quiet for ${serverIdleMinutes}m...';
+        _addLog(waitMsg);
+        await _fileLogger.info('Copy', waitMsg);
+        notifyListeners();
+        return;
+      }
     }
 
     // Start the first run order group
@@ -2174,8 +2484,12 @@ class CopyFilesProvider with ChangeNotifier {
     if (isPaused) {
       worker.job.pause();
       worker.isPaused = true;
-    } else {
-      _evaluateSchedule();
+      // Gene - Dec, 3, 2026: Check time window on spawn without resampling the server idle gate per pair.
+      // } else {
+      //   _evaluateSchedule();
+      // }
+    } else if (!_isCurrentlyInTimeWindow()) {
+      unawaited(_evaluateSchedule());
     }
   }
 
@@ -2439,7 +2753,11 @@ class CopyFilesProvider with ChangeNotifier {
         if (_pairsCompletedInGroup >= groupSize) {
           _addLog('═══ Run Order $currentOrder complete ═══');
           _currentGroupIndex++;
-          if (_currentGroupIndex < _runOrderGroups.length) {
+          // Gene - Dec, 3, 2026: Do not start next Run Order group while Copy is paused.
+          // if (_currentGroupIndex < _runOrderGroups.length) {
+          //   await _startCurrentGroup();
+          // }
+          if (_currentGroupIndex < _runOrderGroups.length && !isPaused) {
             await _startCurrentGroup();
           }
         }
@@ -2491,6 +2809,10 @@ class CopyFilesProvider with ChangeNotifier {
             currentStatus = 'Idle';
             _scheduleTimer?.cancel();
             _scheduleTimer = null;
+            // Gene - Dec, 3, 2026: Reset server idle gate state when Copy finishes.
+            isPausedForServerActivity = false;
+            _pausedOutsideTimeWindow = false;
+            _serverIdleGate.reset();
           }
         }
         notifyListeners();

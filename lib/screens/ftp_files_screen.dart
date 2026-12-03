@@ -15,6 +15,8 @@ import '../theme/app_theme.dart';
 import '../widgets/help_shortcut_wrapper.dart';
 import '../widgets/history_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
+// Gene - Dec, 3, 2026: Import reusable server idle schedule row widget.
+import '../widgets/server_idle_schedule_row.dart';
 
 class FtpFilesScreen extends StatefulWidget {
   const FtpFilesScreen({super.key});
@@ -2590,6 +2592,20 @@ class _FtpFilesScreenState extends State<FtpFilesScreen> {
                             },
                           ),
                         ],
+
+                        // Gene - Dec, 3, 2026: Show server idle gate controls inside FTP schedule settings.
+                        const SizedBox(height: 10),
+                        ServerIdleScheduleRow(
+                          keyPrefix: 'ftp',
+                          enabled: provider.pauseOnServerActivity,
+                          idleMinutes: provider.serverIdleMinutes,
+                          sensitivity: provider.serverActivitySensitivity,
+                          disabled: provider.isProcessing,
+                          onEnabledChanged: provider.setPauseOnServerActivity,
+                          onIdleMinutesChanged: provider.setServerIdleMinutes,
+                          onSensitivityChanged:
+                              provider.setServerActivitySensitivity,
+                        ),
 
                         const SizedBox(height: 12),
                         Divider(color: context.border, thickness: 1),

@@ -15,6 +15,8 @@ import '../services/local_db_service.dart';
 import '../services/rust_transfer_engine.dart';
 import '../models/run_record.dart';
 import '../services/global_db_service.dart';
+// Gene - Dec, 3, 2026: Import server activity monitor for idle gating on Windows servers.
+import '../services/server_activity_monitor.dart';
 
 // Gene - Nov, 25, 2026: Replaced Dart isolate control/params/progress structs with native Rust transfer_engine.
 // class _TransferControl {
@@ -158,6 +160,16 @@ class TransferFilesProvider with ChangeNotifier {
   // 'stop' = fully stop when done.
   String onCompletionAction = 'pause'; // 'pause' or 'stop'
 
+  // Gene - Dec, 3, 2026: Server idle gate settings and state to wait on incoming traffic.
+  bool pauseOnServerActivity = false;
+  int serverIdleMinutes = 5;
+  ServerActivitySensitivity serverActivitySensitivity =
+      ServerActivitySensitivity.normal;
+  bool isPausedForServerActivity = false;
+  bool _pausedOutsideTimeWindow = false;
+  bool _scheduleEvalInFlight = false;
+  final ServerIdleGate _serverIdleGate;
+
   bool _stopRequested = false;
   // Gene - Nov, 25, 2026: Removed redundant 200ms _refreshTimer; 150ms _pollTimer drives UI updates directly.
   // Timer? _refreshTimer;
@@ -183,11 +195,28 @@ class TransferFilesProvider with ChangeNotifier {
   //   LocalDbService().addListener(_onProfileChanged);
   // }
   final DateTime Function() _nowProvider;
+  // Gene - Dec, 3, 2026: Accept optional activity sampler and persistSettings flag.
+  final bool _persistSettings;
 
-  TransferFilesProvider({DateTime Function()? nowProvider})
-    : _nowProvider = nowProvider ?? DateTime.now {
-    _loadSettings();
-    LocalDbService().addListener(_onProfileChanged);
+  // TransferFilesProvider({DateTime Function()? nowProvider})
+  //   : _nowProvider = nowProvider ?? DateTime.now {
+  //   _loadSettings();
+  //   LocalDbService().addListener(_onProfileChanged);
+  // }
+  TransferFilesProvider({
+    DateTime Function()? nowProvider,
+    ServerActivitySampler? serverActivitySampler,
+    bool persistSettings = true,
+  }) : _nowProvider = nowProvider ?? DateTime.now,
+       _persistSettings = persistSettings,
+       _serverIdleGate = ServerIdleGate(
+         sampler: serverActivitySampler,
+         nowProvider: nowProvider,
+       ) {
+    if (_persistSettings) {
+      _loadSettings();
+      LocalDbService().addListener(_onProfileChanged);
+    }
   }
 
   void _onProfileChanged() {
@@ -196,21 +225,37 @@ class TransferFilesProvider with ChangeNotifier {
 
   bool _isDisposed = false;
 
+  // Gene - Dec, 3, 2026: Dispose server idle gate and conditionally unregister DB listener.
+  // @override
+  // void dispose() {
+  //   _isDisposed = true;
+  //   LocalDbService().removeListener(_onProfileChanged);
+  //   // Gene - Nov, 25, 2026: Replaced _refreshTimer with _pollTimer.
+  //   // _refreshTimer?.cancel();
+  //   _scheduleTimer?.cancel();
+  //   _completionRescheduleTimer?.cancel();
+  //   // Gene - Nov, 25, 2026: Dispose native Rust transfer job and poll/stop timers instead of Dart isolate.
+  //   // _isolateKillTimer?.cancel();
+  //   // _workerIsolate?.kill(priority: Isolate.immediate);
+  //   _pollTimer?.cancel();
+  //   _stopFallbackTimer?.cancel();
+  //   _rustJob?.dispose();
+  //   _rustJob = null;
+  //   super.dispose();
+  // }
   @override
   void dispose() {
     _isDisposed = true;
-    LocalDbService().removeListener(_onProfileChanged);
-    // Gene - Nov, 25, 2026: Replaced _refreshTimer with _pollTimer.
-    // _refreshTimer?.cancel();
+    if (_persistSettings) {
+      LocalDbService().removeListener(_onProfileChanged);
+    }
     _scheduleTimer?.cancel();
     _completionRescheduleTimer?.cancel();
-    // Gene - Nov, 25, 2026: Dispose native Rust transfer job and poll/stop timers instead of Dart isolate.
-    // _isolateKillTimer?.cancel();
-    // _workerIsolate?.kill(priority: Isolate.immediate);
     _pollTimer?.cancel();
     _stopFallbackTimer?.cancel();
     _rustJob?.dispose();
     _rustJob = null;
+    _serverIdleGate.dispose();
     super.dispose();
   }
 
@@ -293,6 +338,17 @@ class TransferFilesProvider with ChangeNotifier {
 
     onCompletionAction = db.getString('transfer_onCompletionAction') ?? 'pause';
 
+    // Gene - Dec, 3, 2026: Load server idle gate settings for Transfer.
+    pauseOnServerActivity =
+        db.getBool('transfer_pauseOnServerActivity') ?? false;
+    serverIdleMinutes = (db.getInt('transfer_serverIdleMinutes') ?? 5).clamp(
+      1,
+      60,
+    );
+    serverActivitySensitivity = ServerActivitySensitivity.fromStorage(
+      db.getString('transfer_serverActivitySensitivity'),
+    );
+
     notifyListeners();
   }
 
@@ -300,7 +356,11 @@ class TransferFilesProvider with ChangeNotifier {
     await _loadSettings();
   }
 
+  // Gene - Dec, 3, 2026: Save server idle gate settings and skip DB writes when persistSettings is false.
+  // Future<void> _saveSettings() async {
+  //   final db = LocalDbService();
   Future<void> _saveSettings() async {
+    if (!_persistSettings) return;
     final db = LocalDbService();
     await db.setOrRemoveString('sourcePath', sourcePath);
     await db.setOrRemoveString('destPath', destPath);
@@ -334,6 +394,14 @@ class TransferFilesProvider with ChangeNotifier {
     }
 
     await db.setString('transfer_onCompletionAction', onCompletionAction);
+
+    // Gene - Dec, 3, 2026: Persist server idle gate settings for Transfer.
+    await db.setBool('transfer_pauseOnServerActivity', pauseOnServerActivity);
+    await db.setInt('transfer_serverIdleMinutes', serverIdleMinutes);
+    await db.setString(
+      'transfer_serverActivitySensitivity',
+      serverActivitySensitivity.name,
+    );
   }
 
   String get _progressFilePath {
@@ -424,7 +492,11 @@ class TransferFilesProvider with ChangeNotifier {
 
   void setSourcePath(String? path) {
     sourcePath = _sanitizePath(path);
-    if (sourcePath != null) {
+    // Gene - Dec, 3, 2026: Skip DB writes when persistSettings is false.
+    // if (sourcePath != null) {
+    //   LocalDbService().addRecentDirectory(sourcePath!);
+    // }
+    if (_persistSettings && sourcePath != null) {
       LocalDbService().addRecentDirectory(sourcePath!);
     }
     _saveSettings();
@@ -434,7 +506,11 @@ class TransferFilesProvider with ChangeNotifier {
 
   void setDestPath(String? path) {
     destPath = _sanitizePath(path);
-    if (destPath != null) {
+    // Gene - Dec, 3, 2026: Skip DB writes when persistSettings is false.
+    // if (destPath != null) {
+    //   LocalDbService().addRecentDirectory(destPath!);
+    // }
+    if (_persistSettings && destPath != null) {
       LocalDbService().addRecentDirectory(destPath!);
     }
     _saveSettings();
@@ -593,6 +669,40 @@ class TransferFilesProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // Gene - Dec, 3, 2026: Setters for server idle gate configuration.
+  void setPauseOnServerActivity(bool val) {
+    pauseOnServerActivity = val;
+    if (!val) {
+      _serverIdleGate.reset();
+    }
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  void setServerIdleMinutes(int minutes) {
+    serverIdleMinutes = minutes.clamp(1, 60);
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  void setServerActivitySensitivity(ServerActivitySensitivity val) {
+    serverActivitySensitivity = val;
+    _saveSettings();
+    notifyListeners();
+    if (isProcessing) {
+      unawaited(_evaluateSchedule());
+    }
+  }
+
+  @visibleForTesting
+  Future<void> evaluateScheduleForTest() => _evaluateSchedule();
+
   // --- Schedule helpers ---
 
   bool _isCurrentlyInTimeWindow() {
@@ -629,37 +739,127 @@ class TransferFilesProvider with ChangeNotifier {
     }
   }
 
-  void _evaluateSchedule() {
-    // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
-    // if (!isProcessing) return;
-    if (!isProcessing || _completionRescheduleTimer != null) return;
+  // Gene - Dec, 3, 2026: Check both time window and Windows Server incoming activity before resuming.
+  // void _evaluateSchedule() {
+  //   // Gene - Dec, 2, 2026: Do not interfere with an armed next-day reschedule timer.
+  //   // if (!isProcessing) return;
+  //   if (!isProcessing || _completionRescheduleTimer != null) return;
+  //
+  //   bool inWindow = _isCurrentlyInTimeWindow();
+  //
+  //   if (inWindow && isPaused) {
+  //     // Resume
+  //     isPaused = false;
+  //     // Gene - Nov, 25, 2026: Resume native Rust transfer engine and show scanned file counter.
+  //     // currentStatus = '⏳ Processing...';
+  //     // _addLog('⏳ Time window reached. Resuming transfer...');
+  //     // _workerControlPort?.send(_TransferControl(resume: true));
+  //     currentStatus = '⏳ Scanning (${_numFmt.format(filesScanned)} files)...';
+  //     _addLog('⏳ Time window reached. Resuming transfer...');
+  //     _rustJob?.resume();
+  //     notifyListeners();
+  //     if (_pauseCompleter != null && !_pauseCompleter!.isCompleted) {
+  //       _pauseCompleter!.complete();
+  //     }
+  //   } else if (!inWindow && !isPaused) {
+  //     // Pause
+  //     isPaused = true;
+  //     _pauseCompleter = Completer<void>();
+  //     currentStatus = '⏸ Waiting for time window...';
+  //     _addLog('⏸ Outside allowed time window. Paused until next run window.');
+  //     // Gene - Nov, 25, 2026: Pause native Rust transfer engine.
+  //     // _workerControlPort?.send(_TransferControl(pause: true));
+  //     _rustJob?.pause();
+  //     notifyListeners();
+  //   }
+  // }
+  Future<void> _evaluateSchedule() async {
+    if (_isDisposed ||
+        !isProcessing ||
+        _completionRescheduleTimer != null ||
+        _stopRequested ||
+        _scheduleEvalInFlight) {
+      return;
+    }
 
-    bool inWindow = _isCurrentlyInTimeWindow();
-
-    if (inWindow && isPaused) {
-      // Resume
-      isPaused = false;
-      // Gene - Nov, 25, 2026: Resume native Rust transfer engine and show scanned file counter.
-      // currentStatus = '⏳ Processing...';
-      // _addLog('⏳ Time window reached. Resuming transfer...');
-      // _workerControlPort?.send(_TransferControl(resume: true));
-      currentStatus = '⏳ Scanning (${_numFmt.format(filesScanned)} files)...';
-      _addLog('⏳ Time window reached. Resuming transfer...');
-      _rustJob?.resume();
-      notifyListeners();
-      if (_pauseCompleter != null && !_pauseCompleter!.isCompleted) {
-        _pauseCompleter!.complete();
+    _scheduleEvalInFlight = true;
+    try {
+      final bool inWindow = _isCurrentlyInTimeWindow();
+      if (!inWindow) {
+        if (!isPaused || !_pausedOutsideTimeWindow) {
+          _serverIdleGate.reset();
+          isPaused = true;
+          isPausedForServerActivity = false;
+          _pausedOutsideTimeWindow = true;
+          _pauseCompleter ??= Completer<void>();
+          currentStatus = '⏸ Waiting for time window...';
+          _addLog(
+            '⏸ Outside allowed time window. Paused until next run window.',
+          );
+          _rustJob?.pause();
+          notifyListeners();
+        }
+        return;
       }
-    } else if (!inWindow && !isPaused) {
-      // Pause
-      isPaused = true;
-      _pauseCompleter = Completer<void>();
-      currentStatus = '⏸ Waiting for time window...';
-      _addLog('⏸ Outside allowed time window. Paused until next run window.');
-      // Gene - Nov, 25, 2026: Pause native Rust transfer engine.
-      // _workerControlPort?.send(_TransferControl(pause: true));
-      _rustJob?.pause();
-      notifyListeners();
+
+      if (pauseOnServerActivity) {
+        final eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+        if (_isDisposed ||
+            !isProcessing ||
+            _completionRescheduleTimer != null ||
+            _stopRequested) {
+          return;
+        }
+        if (eval.warningMessage != null) {
+          _addLog(eval.warningMessage!);
+          unawaited(_fileLogger.info('Transfer', eval.warningMessage!));
+        }
+        if (eval.shouldPause) {
+          final wasPausedForServer = isPausedForServerActivity;
+          isPaused = true;
+          isPausedForServerActivity = true;
+          _pausedOutsideTimeWindow = false;
+          _pauseCompleter ??= Completer<void>();
+          _rustJob?.pause();
+          currentStatus = ServerIdleGate.formatWaitingStatus(
+            eval,
+            idleMinutes: serverIdleMinutes,
+          );
+          if (eval.enteredBusy || !wasPausedForServer) {
+            final msg =
+                '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Paused until quiet for ${serverIdleMinutes}m.';
+            _addLog(msg);
+            unawaited(_fileLogger.info('Transfer', msg));
+          }
+          notifyListeners();
+          return;
+        }
+      } else if (isPausedForServerActivity) {
+        _serverIdleGate.reset();
+      }
+
+      if (isPaused) {
+        final wasServerPaused = isPausedForServerActivity;
+        isPaused = false;
+        isPausedForServerActivity = false;
+        _pausedOutsideTimeWindow = false;
+        currentStatus = '⏳ Scanning (${_numFmt.format(filesScanned)} files)...';
+        final resumeMsg = wasServerPaused
+            ? '▶️ Server idle for ${serverIdleMinutes}m. Resuming transfer...'
+            : '⏳ Time window reached. Resuming transfer...';
+        _addLog(resumeMsg);
+        unawaited(_fileLogger.info('Transfer', resumeMsg));
+        _rustJob?.resume();
+        notifyListeners();
+        if (_pauseCompleter != null && !_pauseCompleter!.isCompleted) {
+          _pauseCompleter!.complete();
+        }
+      }
+    } finally {
+      _scheduleEvalInFlight = false;
     }
   }
 
@@ -718,6 +918,11 @@ class TransferFilesProvider with ChangeNotifier {
     final waitDuration = nextRun.difference(now);
     final formattedNext = DateFormat('dd/MM/yyyy HH:mm').format(nextRun);
 
+    // Gene - Dec, 3, 2026: Clear server-activity pause state when arming next scheduled run.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
+
     isPaused = true;
     currentStatus = '🏁 Completed. Next run at $formattedNext';
     _addLog(
@@ -731,6 +936,8 @@ class TransferFilesProvider with ChangeNotifier {
       _addLog('⏳ Scheduled time reached. Starting new run...');
       isProcessing = false;
       isPaused = false;
+      isPausedForServerActivity = false;
+      _pausedOutsideTimeWindow = false;
       notifyListeners();
       startProcessing();
     });
@@ -741,6 +948,10 @@ class TransferFilesProvider with ChangeNotifier {
     // if (!isProcessing) return;
     if (!isProcessing || _stopRequested) return;
     _stopRequested = true;
+    // Gene - Dec, 3, 2026: Clear server idle gate state when stopping transfer.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
     _completionRescheduleTimer?.cancel();
@@ -868,6 +1079,10 @@ class TransferFilesProvider with ChangeNotifier {
     isProcessing = true;
     _stopRequested = false;
     isPaused = false;
+    // Gene - Dec, 3, 2026: Reset server idle gate state at the start of each run.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
     // currentStatus = '⏳ Starting transfer...';
     currentStatus = '⏳ Scanning (0 files)...';
     notifyListeners();
@@ -895,6 +1110,12 @@ class TransferFilesProvider with ChangeNotifier {
           '${runToTime.hour.toString().padLeft(2, '0')}:${runToTime.minute.toString().padLeft(2, '0')}';
       _addLog('  Run window: $formattedFrom – $formattedTo');
     }
+    // Gene - Dec, 3, 2026: Log server idle gate config when enabled.
+    if (pauseOnServerActivity) {
+      _addLog(
+        '  Server idle gate: Enabled (wait ${serverIdleMinutes}m quiet, sensitivity: ${serverActivitySensitivity.label})',
+      );
+    }
 
     await _fileLogger.logRunStart(
       operation: 'Transfer',
@@ -911,28 +1132,87 @@ class TransferFilesProvider with ChangeNotifier {
     }
 
     // Setup periodic schedule evaluation
+    // Gene - Dec, 3, 2026: Check both time window and server incoming activity before spawning Rust worker.
+    // _scheduleTimer?.cancel();
+    // _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+    //   _evaluateSchedule();
+    // });
+    //
+    // // Check if we're inside the time window before starting.
+    // if (!_isCurrentlyInTimeWindow()) {
+    //   isPaused = true;
+    //   _pauseCompleter = Completer<void>();
+    //   currentStatus = '⏸ Waiting for time window...';
+    //   _addLog('⏸ Outside allowed time window. Waiting to start...');
+    //   notifyListeners();
+    //   // Wait until schedule timer resumes us
+    //   await _pauseCompleter!.future;
+    //   // Gene - Dec, 2, 2026: Avoid duplicate _cleanupAfterStop() when stop() already cleaned up before resuming.
+    //   // if (_stopRequested) {
+    //   //   _cleanupAfterStop();
+    //   //   return;
+    //   // }
+    //   if (_stopRequested) {
+    //     if (isProcessing) _cleanupAfterStop();
+    //     return;
+    //   }
+    // }
     _scheduleTimer?.cancel();
     _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      _evaluateSchedule();
+      unawaited(_evaluateSchedule());
     });
 
-    // Check if we're inside the time window before starting.
     if (!_isCurrentlyInTimeWindow()) {
       isPaused = true;
+      isPausedForServerActivity = false;
+      _pausedOutsideTimeWindow = true;
       _pauseCompleter = Completer<void>();
       currentStatus = '⏸ Waiting for time window...';
       _addLog('⏸ Outside allowed time window. Waiting to start...');
       notifyListeners();
-      // Wait until schedule timer resumes us
       await _pauseCompleter!.future;
-      // Gene - Dec, 2, 2026: Avoid duplicate _cleanupAfterStop() when stop() already cleaned up before resuming.
-      // if (_stopRequested) {
-      //   _cleanupAfterStop();
-      //   return;
-      // }
-      if (_stopRequested) {
-        if (isProcessing) _cleanupAfterStop();
+      if (_isDisposed || _stopRequested || !isProcessing) {
+        if (!_isDisposed && isProcessing) _cleanupAfterStop();
         return;
+      }
+    } else if (pauseOnServerActivity) {
+      late final ServerIdleEvaluation eval;
+      _scheduleEvalInFlight = true;
+      try {
+        eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+      } finally {
+        _scheduleEvalInFlight = false;
+      }
+      if (_isDisposed || _stopRequested || !isProcessing) {
+        if (!_isDisposed && isProcessing) _cleanupAfterStop();
+        return;
+      }
+      if (eval.warningMessage != null) {
+        _addLog(eval.warningMessage!);
+        await _fileLogger.info('Transfer', eval.warningMessage!);
+      }
+      if (eval.shouldPause) {
+        isPaused = true;
+        isPausedForServerActivity = true;
+        _pausedOutsideTimeWindow = false;
+        _pauseCompleter = Completer<void>();
+        currentStatus = ServerIdleGate.formatWaitingStatus(
+          eval,
+          idleMinutes: serverIdleMinutes,
+        );
+        final waitMsg =
+            '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Waiting until quiet for ${serverIdleMinutes}m...';
+        _addLog(waitMsg);
+        await _fileLogger.info('Transfer', waitMsg);
+        notifyListeners();
+        await _pauseCompleter!.future;
+        if (_isDisposed || _stopRequested || !isProcessing) {
+          if (!_isDisposed && isProcessing) _cleanupAfterStop();
+          return;
+        }
       }
     }
 
@@ -1230,6 +1510,10 @@ class TransferFilesProvider with ChangeNotifier {
     // _stopTimer();
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
+    // Gene - Dec, 3, 2026: Reset server idle gate state when transfer finishes.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
 
     // Gene - Dec, 2, 2026: Clear the completed run's checkpoint file before scheduling the next daily run.
     // if (!wasStopped && onCompletionAction == 'pause') {
@@ -1258,6 +1542,10 @@ class TransferFilesProvider with ChangeNotifier {
 
   /// Cleanup helper after stop is requested during pause-wait.
   void _cleanupAfterStop() {
+    // Gene - Dec, 3, 2026: Reset server idle gate state on stop cleanup.
+    isPausedForServerActivity = false;
+    _pausedOutsideTimeWindow = false;
+    _serverIdleGate.reset();
     final runId = _fileLogger.getRunId('Transfer') ?? 'UNKNOWN';
     final start = _fileLogger.getStartTime('Transfer') ?? DateTime.now();
     final int sessionFilesMoved = filesMoved - _sessionStartFilesMoved;

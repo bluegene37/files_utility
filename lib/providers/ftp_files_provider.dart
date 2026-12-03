@@ -20,6 +20,8 @@ import '../services/history_service.dart';
 import '../services/local_db_service.dart';
 import '../services/path_safety.dart';
 import '../services/rust_file_engines.dart';
+// Gene - Dec, 3, 2026: Import server activity monitor for idle gating on Windows servers.
+import '../services/server_activity_monitor.dart';
 
 enum FtpDateMode {
   yesterday('Yesterday'),
@@ -163,6 +165,13 @@ class FtpFilesProvider with ChangeNotifier {
   int scheduleMonthlyDay = 1;
   String onCompletionAction = 'repeat'; // 'repeat' or 'stop'
 
+  // Gene - Dec, 3, 2026: Server idle gate settings and pause state for FTP uploads.
+  bool pauseOnServerActivity = false;
+  int serverIdleMinutes = 5;
+  ServerActivitySensitivity serverActivitySensitivity =
+      ServerActivitySensitivity.normal;
+  bool isPausedForServerActivity = false;
+
   // Runtime state
   bool isUploading = false;
   bool isScheduleArmed = false;
@@ -202,13 +211,40 @@ class FtpFilesProvider with ChangeNotifier {
   // Gene - Nov, 24, 2026: Track loaded profile ID so in-flight settings writes abort if profile switches or provider disposes.
   String? _loadedProfileId;
 
+  // Gene - Dec, 3, 2026: Runtime state for server idle checks and mid-run pause completer.
+  Completer<void>? _serverIdleResumeCompleter;
+  bool _scheduleEvalInFlight = false;
+  final ServerIdleGate _serverIdleGate;
+
+  // Gene - Dec, 3, 2026: Accept optional ServerActivitySampler for deterministic testing.
+  // FtpFilesProvider({
+  //   FtpClientAdapter Function(FtpConnectionConfig config)? clientFactory,
+  //   DateTime Function()? nowProvider,
+  //   bool persistSettings = true,
+  // }) : _clientFactory = clientFactory ?? FtpConnectAdapter.new,
+  //      _nowProvider = nowProvider ?? DateTime.now,
+  //      _persistSettings = persistSettings {
+  //   final now = _nowProvider();
+  //   specificDate = DateTime(now.year, now.month, now.day);
+  //   fromDate = DateTime(now.year, now.month, now.day);
+  //   toDate = DateTime(now.year, now.month, now.day);
+  //   if (_persistSettings) {
+  //     _loadSettings();
+  //     LocalDbService().addListener(_onProfileChanged);
+  //   }
+  // }
   FtpFilesProvider({
     FtpClientAdapter Function(FtpConnectionConfig config)? clientFactory,
     DateTime Function()? nowProvider,
     bool persistSettings = true,
+    ServerActivitySampler? serverActivitySampler,
   }) : _clientFactory = clientFactory ?? FtpConnectAdapter.new,
        _nowProvider = nowProvider ?? DateTime.now,
-       _persistSettings = persistSettings {
+       _persistSettings = persistSettings,
+       _serverIdleGate = ServerIdleGate(
+         sampler: serverActivitySampler,
+         nowProvider: nowProvider,
+       ) {
     final now = _nowProvider();
     specificDate = DateTime(now.year, now.month, now.day);
     fromDate = DateTime(now.year, now.month, now.day);
@@ -245,6 +281,17 @@ class FtpFilesProvider with ChangeNotifier {
   //   unawaited(_activeClient?.disconnect());
   //   super.dispose();
   // }
+  // Gene - Dec, 3, 2026: Complete pending server-idle wait and dispose activity monitor.
+  // @override
+  // void dispose() {
+  //   _disposed = true;
+  //   _savePending = false;
+  //   LocalDbService().removeListener(_onProfileChanged);
+  //   _scheduleTimer?.cancel();
+  //   _scheduleTimer = null;
+  //   unawaited(_activeClient?.disconnect());
+  //   super.dispose();
+  // }
   @override
   void dispose() {
     _disposed = true;
@@ -252,6 +299,8 @@ class FtpFilesProvider with ChangeNotifier {
     LocalDbService().removeListener(_onProfileChanged);
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
+    _completeServerIdleWait();
+    _serverIdleGate.dispose();
     unawaited(_activeClient?.disconnect());
     super.dispose();
   }
@@ -940,6 +989,13 @@ class FtpFilesProvider with ChangeNotifier {
 
     onCompletionAction = db.getString('ftp_onCompletionAction') ?? 'repeat';
 
+    // Gene - Dec, 3, 2026: Load server idle gate settings for FTP.
+    pauseOnServerActivity = db.getBool('ftp_pauseOnServerActivity') ?? false;
+    serverIdleMinutes = (db.getInt('ftp_serverIdleMinutes') ?? 5).clamp(1, 60);
+    serverActivitySensitivity = ServerActivitySensitivity.fromStorage(
+      db.getString('ftp_serverActivitySensitivity'),
+    );
+
     settingsVersion++;
     notifyListeners();
   }
@@ -1146,6 +1202,13 @@ class FtpFilesProvider with ChangeNotifier {
       () => db.setString('ftp_scheduleFrequency', scheduleFrequency.name),
       () => db.setInt('ftp_scheduleMonthlyDay', scheduleMonthlyDay),
       () => db.setString('ftp_onCompletionAction', onCompletionAction),
+      // Gene - Dec, 3, 2026: Persist server idle gate settings for FTP.
+      () => db.setBool('ftp_pauseOnServerActivity', pauseOnServerActivity),
+      () => db.setInt('ftp_serverIdleMinutes', serverIdleMinutes),
+      () => db.setString(
+        'ftp_serverActivitySensitivity',
+        serverActivitySensitivity.name,
+      ),
     ];
 
     for (final write in writes) {
@@ -1695,6 +1758,10 @@ class FtpFilesProvider with ChangeNotifier {
         'monthlyDay': scheduleMonthlyDay,
         'runDays': {for (int d = 1; d <= 7; d++) '$d': runDays[d] ?? true},
         'onCompletionAction': onCompletionAction,
+        // Gene - Dec, 3, 2026: Export server idle gate settings in FTP JSON.
+        'pauseOnServerActivity': pauseOnServerActivity,
+        'serverIdleMinutes': serverIdleMinutes,
+        'serverActivitySensitivity': serverActivitySensitivity.name,
       },
     };
   }
@@ -2100,6 +2167,21 @@ class FtpFilesProvider with ChangeNotifier {
       if (action == 'repeat' || action == 'stop') {
         onCompletionAction = action as String;
       }
+      // Gene - Dec, 3, 2026: Import server idle gate settings with safe defaults for legacy FTP JSON files.
+      if (schedule.containsKey('pauseOnServerActivity')) {
+        pauseOnServerActivity =
+            schedule['pauseOnServerActivity'] as bool? ?? pauseOnServerActivity;
+      } else {
+        pauseOnServerActivity = false;
+      }
+      final rawIdleMinutes = (schedule['serverIdleMinutes'] as num?)?.toInt();
+      serverIdleMinutes = rawIdleMinutes != null
+          ? rawIdleMinutes.clamp(1, 60)
+          : 5;
+      final rawSensitivity = schedule['serverActivitySensitivity'];
+      serverActivitySensitivity = rawSensitivity is String
+          ? ServerActivitySensitivity.fromStorage(rawSensitivity)
+          : ServerActivitySensitivity.normal;
     }
 
     settingsVersion++;
@@ -2372,6 +2454,61 @@ class FtpFilesProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  // Gene - Dec, 3, 2026: Setters and helpers for FTP server idle gating.
+  void setPauseOnServerActivity(bool val) {
+    pauseOnServerActivity = val;
+    if (!val) {
+      _serverIdleGate.reset();
+      _completeServerIdleWait();
+    }
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setServerIdleMinutes(int minutes) {
+    serverIdleMinutes = minutes.clamp(1, 60);
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void setServerActivitySensitivity(ServerActivitySensitivity val) {
+    serverActivitySensitivity = val;
+    _saveSettings();
+    notifyListeners();
+  }
+
+  void _completeServerIdleWait() {
+    isPausedForServerActivity = false;
+    final completer = _serverIdleResumeCompleter;
+    _serverIdleResumeCompleter = null;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  // Gene - Dec, 3, 2026: Wait for server idle without closure-capturing caller locals.
+  Future<bool> _waitWhilePausedForServerActivity({
+    bool disconnectActiveClient = false,
+  }) async {
+    if (_disposed || _shouldAbortPass || _checkWindowExpiration()) {
+      return false;
+    }
+    if (!isPausedForServerActivity) return true;
+
+    if (disconnectActiveClient && _activeClient != null) {
+      await _activeClient?.disconnect();
+      _activeClient = null;
+    }
+    if (_disposed || _shouldAbortPass || _checkWindowExpiration()) {
+      return false;
+    }
+    if (!isPausedForServerActivity) return true;
+
+    final completer = (_serverIdleResumeCompleter ??= Completer<void>());
+    await completer.future;
+    return !_disposed && !_shouldAbortPass && !_checkWindowExpiration();
+  }
+
   //   // Gene - Nov, 24, 2026: Include optional end-time window suffix in recomputed schedule status and log.
   //   void _recomputeArmedNextRun() {
   //     final next = computeNextScheduledRun(
@@ -2554,6 +2691,171 @@ class FtpFilesProvider with ChangeNotifier {
   //     notifyListeners();
   //   }
   // Gene - Nov, 24, 2026: Support start/end run window activation, missed-window handling, and automatic clean stop at runEndTime.
+  // Gene - Dec, 3, 2026: Wake server-idle wait on window end and gate scheduled/active FTP uploads on incoming server traffic.
+  // bool _checkWindowExpiration() {
+  //   if (!isUploading || _activeRunWindowEnd == null || _stopRequested) {
+  //     return _windowExpired;
+  //   }
+  //   if (_windowExpired) return true;
+  //   final now = _nowProvider();
+  //   if (!now.isBefore(_activeRunWindowEnd!)) {
+  //     _windowExpired = true;
+  //     final endLabel = _formatTime24(runEndTime);
+  //     currentStatus = '⏰ End time ($endLabel) reached. Stopping...';
+  //     _addLog(
+  //       '⏰ Scheduled end time ($endLabel) reached. Stopping active upload cleanly...',
+  //     );
+  //     unawaited(_activeClient?.disconnect());
+  //     notifyListeners();
+  //     return true;
+  //   }
+  //   return false;
+  // }
+  //
+  // void startSchedule() {
+  //   if (!canArmSchedule) return;
+  //
+  //   //     final now = _nowProvider();
+  //   //     final activeWindow = computeActiveWindow(
+  //   //       now: now,
+  //   //       runTime: runTime,
+  //   //       runEndTime: runEndTime,
+  //   //       runDays: runDays,
+  //   //     );
+  //   // Gene - Nov, 24, 2026: Evaluate active window using global scheduleFrequency and scheduleMonthlyDay.
+  //   final now = _nowProvider();
+  //   final activeWindow = _computeActiveWindowFrom(now);
+  //   if (activeWindow != null) {
+  //     _stopRequested = false;
+  //     _windowExpired = false;
+  //     isScheduleArmed = true;
+  //     nextScheduledRun = null;
+  //
+  //     final startLabel = _formatTime24(runTime);
+  //     final endLabel = _formatTime24(runEndTime);
+  //     final endFmt = DateFormat('dd/MM/yyyy HH:mm').format(activeWindow.end);
+  //     currentStatus =
+  //         '⏰ Inside schedule window ($startLabel – $endLabel). Starting...';
+  //     _addLog(
+  //       '⏰ Inside active run window ($startLabel – $endLabel). Starting upload immediately (stops at $endFmt)...',
+  //     );
+  //     notifyListeners();
+  //
+  //     _ensureScheduleTimerRunning();
+  //     unawaited(
+  //       _executeUploadPass(isScheduledRun: true, windowEnd: activeWindow.end),
+  //     );
+  //     return;
+  //   }
+  //
+  //   //     final next = computeNextScheduledRun(
+  //   //       now: now,
+  //   //       runTime: runTime,
+  //   //       runDays: runDays,
+  //   //     );
+  //   // Gene - Nov, 24, 2026: Compute next run using global scheduleFrequency and scheduleMonthlyDay.
+  //   final next = _computeNextRunFrom(now);
+  //   if (next == null) {
+  //     _addLog('⚠️ Select at least one weekday before starting the schedule.');
+  //     notifyListeners();
+  //     return;
+  //   }
+  //
+  //   _stopRequested = false;
+  //   _windowExpired = false;
+  //   isScheduleArmed = true;
+  //   nextScheduledRun = next;
+  //
+  //   final formatted = DateFormat('dd/MM/yyyy HH:mm').format(next);
+  //   final windowSuffix = hasEndTimeLimit
+  //       ? ' (until ${_formatTime24(runEndTime)})'
+  //       : '';
+  //   currentStatus = '⏰ Scheduled — Next run: $formatted$windowSuffix';
+  //   _addLog('⏰ Schedule armed. Waiting for $formatted$windowSuffix...');
+  //   notifyListeners();
+  //
+  //   _ensureScheduleTimerRunning();
+  // }
+  //
+  // void _ensureScheduleTimerRunning() {
+  //   _scheduleTimer?.cancel();
+  //   _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+  //     _checkScheduleTick();
+  //   });
+  // }
+  //
+  // Future<void> _checkScheduleTick() async {
+  //   if (isUploading && !_stopRequested) {
+  //     _checkWindowExpiration();
+  //     return;
+  //   }
+  //   if (!isScheduleArmed || _stopRequested) return;
+  //   final dueAt = nextScheduledRun;
+  //   if (dueAt == null) return;
+  //
+  //   final now = _nowProvider();
+  //   if (!now.isBefore(dueAt)) {
+  //     final windowEnd = computeWindowEnd(
+  //       windowStart: dueAt,
+  //       runTime: runTime,
+  //       runEndTime: runEndTime,
+  //     );
+  //     if (windowEnd != null && !now.isBefore(windowEnd)) {
+  //       final missedFmt = DateFormat('dd/MM/yyyy HH:mm').format(dueAt);
+  //       final endFmt = DateFormat('dd/MM/yyyy HH:mm').format(windowEnd);
+  //       _addLog('⏭ Missed scheduled window ($missedFmt – $endFmt).');
+  //       nextScheduledRun = null;
+  //
+  //       if (onCompletionAction == 'repeat' &&
+  //           enableSchedule &&
+  //           hasValidScheduleTarget) {
+  //         final activeNow = _computeActiveWindowFrom(now);
+  //         if (activeNow != null) {
+  //           _addLog(
+  //             '⏰ Inside current run window (${_formatTime24(runTime)} – ${_formatTime24(runEndTime)}). Starting upload...',
+  //           );
+  //           await _executeUploadPass(
+  //             isScheduledRun: true,
+  //             windowEnd: activeNow.end,
+  //           );
+  //           return;
+  //         }
+  //
+  //         final next = _computeNextRunFrom(now);
+  //         nextScheduledRun = next;
+  //         if (next != null) {
+  //           final formatted = DateFormat('dd/MM/yyyy HH:mm').format(next);
+  //           final windowSuffix = hasEndTimeLimit
+  //               ? ' (until ${_formatTime24(runEndTime)})'
+  //               : '';
+  //           currentStatus = '⏰ Scheduled — Next run: $formatted$windowSuffix';
+  //           _addLog('⏰ Rescheduled for next window: $formatted$windowSuffix.');
+  //         } else {
+  //           isScheduleArmed = false;
+  //           _scheduleTimer?.cancel();
+  //           _scheduleTimer = null;
+  //           currentStatus = '⏭ Missed scheduled window';
+  //         }
+  //       } else {
+  //         isScheduleArmed = false;
+  //         _scheduleTimer?.cancel();
+  //         _scheduleTimer = null;
+  //         currentStatus = '⏭ Missed scheduled window';
+  //       }
+  //       notifyListeners();
+  //       return;
+  //     }
+  //
+  //     nextScheduledRun = null;
+  //     final stopSuffix = windowEnd != null
+  //         ? ' — stops at ${_formatTime24(runEndTime)}'
+  //         : '';
+  //     _addLog(
+  //       '⏳ Scheduled run time reached (${DateFormat('dd/MM/yyyy HH:mm').format(dueAt)}$stopSuffix). Starting upload...',
+  //     );
+  //     await _executeUploadPass(isScheduledRun: true, windowEnd: windowEnd);
+  //   }
+  // }
   bool _checkWindowExpiration() {
     if (!isUploading || _activeRunWindowEnd == null || _stopRequested) {
       return _windowExpired;
@@ -2562,6 +2864,7 @@ class FtpFilesProvider with ChangeNotifier {
     final now = _nowProvider();
     if (!now.isBefore(_activeRunWindowEnd!)) {
       _windowExpired = true;
+      _completeServerIdleWait();
       final endLabel = _formatTime24(runEndTime);
       currentStatus = '⏰ End time ($endLabel) reached. Stopping...';
       _addLog(
@@ -2577,25 +2880,33 @@ class FtpFilesProvider with ChangeNotifier {
   void startSchedule() {
     if (!canArmSchedule) return;
 
-    //     final now = _nowProvider();
-    //     final activeWindow = computeActiveWindow(
-    //       now: now,
-    //       runTime: runTime,
-    //       runEndTime: runEndTime,
-    //       runDays: runDays,
-    //     );
-    // Gene - Nov, 24, 2026: Evaluate active window using global scheduleFrequency and scheduleMonthlyDay.
+    _serverIdleGate.reset();
+    _completeServerIdleWait();
+
     final now = _nowProvider();
     final activeWindow = _computeActiveWindowFrom(now);
     if (activeWindow != null) {
       _stopRequested = false;
       _windowExpired = false;
       isScheduleArmed = true;
-      nextScheduledRun = null;
 
       final startLabel = _formatTime24(runTime);
       final endLabel = _formatTime24(runEndTime);
       final endFmt = DateFormat('dd/MM/yyyy HH:mm').format(activeWindow.end);
+      if (pauseOnServerActivity) {
+        nextScheduledRun = activeWindow.start;
+        currentStatus =
+            '⏰ Inside schedule window ($startLabel – $endLabel). Checking server activity...';
+        _addLog(
+          '⏰ Inside active run window ($startLabel – $endLabel). Checking server activity before starting (stops at $endFmt)...',
+        );
+        notifyListeners();
+        _ensureScheduleTimerRunning();
+        unawaited(_checkScheduleTick());
+        return;
+      }
+
+      nextScheduledRun = null;
       currentStatus =
           '⏰ Inside schedule window ($startLabel – $endLabel). Starting...';
       _addLog(
@@ -2610,12 +2921,6 @@ class FtpFilesProvider with ChangeNotifier {
       return;
     }
 
-    //     final next = computeNextScheduledRun(
-    //       now: now,
-    //       runTime: runTime,
-    //       runDays: runDays,
-    //     );
-    // Gene - Nov, 24, 2026: Compute next run using global scheduleFrequency and scheduleMonthlyDay.
     final next = _computeNextRunFrom(now);
     if (next == null) {
       _addLog('⚠️ Select at least one weekday before starting the schedule.');
@@ -2642,15 +2947,124 @@ class FtpFilesProvider with ChangeNotifier {
   void _ensureScheduleTimerRunning() {
     _scheduleTimer?.cancel();
     _scheduleTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      _checkScheduleTick();
+      unawaited(_checkScheduleTick());
     });
   }
 
+  Future<void> _handleMissedScheduledWindow({
+    required DateTime dueAt,
+    required DateTime windowEnd,
+    required DateTime now,
+  }) async {
+    _serverIdleGate.reset();
+    isPausedForServerActivity = false;
+    final missedFmt = DateFormat('dd/MM/yyyy HH:mm').format(dueAt);
+    final endFmt = DateFormat('dd/MM/yyyy HH:mm').format(windowEnd);
+    _addLog('⏭ Missed scheduled window ($missedFmt – $endFmt).');
+    nextScheduledRun = null;
+
+    if (onCompletionAction == 'repeat' &&
+        enableSchedule &&
+        hasValidScheduleTarget) {
+      final activeNow = _computeActiveWindowFrom(now);
+      if (activeNow != null) {
+        if (pauseOnServerActivity) {
+          nextScheduledRun = activeNow.start;
+          currentStatus =
+              '⏰ Inside schedule window (${_formatTime24(runTime)} – ${_formatTime24(runEndTime)}). Checking server activity...';
+          notifyListeners();
+          return;
+        }
+        _addLog(
+          '⏰ Inside current run window (${_formatTime24(runTime)} – ${_formatTime24(runEndTime)}). Starting upload...',
+        );
+        await _executeUploadPass(
+          isScheduledRun: true,
+          windowEnd: activeNow.end,
+        );
+        return;
+      }
+
+      final next = _computeNextRunFrom(now);
+      nextScheduledRun = next;
+      if (next != null) {
+        final formatted = DateFormat('dd/MM/yyyy HH:mm').format(next);
+        final windowSuffix = hasEndTimeLimit
+            ? ' (until ${_formatTime24(runEndTime)})'
+            : '';
+        currentStatus = '⏰ Scheduled — Next run: $formatted$windowSuffix';
+        _addLog('⏰ Rescheduled for next window: $formatted$windowSuffix.');
+      } else {
+        isScheduleArmed = false;
+        _scheduleTimer?.cancel();
+        _scheduleTimer = null;
+        currentStatus = '⏭ Missed scheduled window';
+      }
+    } else {
+      isScheduleArmed = false;
+      _scheduleTimer?.cancel();
+      _scheduleTimer = null;
+      currentStatus = '⏭ Missed scheduled window';
+    }
+    notifyListeners();
+  }
+
   Future<void> _checkScheduleTick() async {
+    if (_disposed) return;
+
     if (isUploading && !_stopRequested) {
-      _checkWindowExpiration();
+      if (_checkWindowExpiration()) return;
+      if (!pauseOnServerActivity || _scheduleEvalInFlight) return;
+
+      _scheduleEvalInFlight = true;
+      late final ServerIdleEvaluation eval;
+      try {
+        eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+      } finally {
+        _scheduleEvalInFlight = false;
+      }
+
+      if (_disposed ||
+          !isUploading ||
+          _shouldAbortPass ||
+          _checkWindowExpiration()) {
+        return;
+      }
+
+      if (eval.warningMessage != null) {
+        _addLog(eval.warningMessage!);
+        await _fileLogger.info('FTP', eval.warningMessage!);
+      }
+
+      if (eval.shouldPause) {
+        final wasPaused = isPausedForServerActivity;
+        isPausedForServerActivity = true;
+        _serverIdleResumeCompleter ??= Completer<void>();
+        currentStatus = ServerIdleGate.formatWaitingStatus(
+          eval,
+          idleMinutes: serverIdleMinutes,
+        );
+        if (!wasPaused || eval.enteredBusy) {
+          final msg =
+              '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Pausing FTP upload until quiet for ${serverIdleMinutes}m...';
+          _addLog(msg);
+          await _fileLogger.info('FTP', msg);
+        }
+        notifyListeners();
+      } else if (isPausedForServerActivity) {
+        final resumeMsg =
+            '▶️ Server idle for ${serverIdleMinutes}m. Resuming FTP upload...';
+        _addLog(resumeMsg);
+        await _fileLogger.info('FTP', resumeMsg);
+        _completeServerIdleWait();
+        notifyListeners();
+      }
       return;
     }
+
     if (!isScheduleArmed || _stopRequested) return;
     final dueAt = nextScheduledRun;
     if (dueAt == null) return;
@@ -2663,75 +3077,70 @@ class FtpFilesProvider with ChangeNotifier {
         runEndTime: runEndTime,
       );
       if (windowEnd != null && !now.isBefore(windowEnd)) {
-        final missedFmt = DateFormat('dd/MM/yyyy HH:mm').format(dueAt);
-        final endFmt = DateFormat('dd/MM/yyyy HH:mm').format(windowEnd);
-        _addLog('⏭ Missed scheduled window ($missedFmt – $endFmt).');
-        nextScheduledRun = null;
-
-        //         if (onCompletionAction == 'repeat' &&
-        //             enableSchedule &&
-        //             hasCheckedScheduleDays) {
-        //           final activeNow = computeActiveWindow(
-        //             now: now,
-        //             runTime: runTime,
-        //             runEndTime: runEndTime,
-        //             runDays: runDays,
-        //           );
-        //           if (activeNow != null) {
-        //             _addLog(
-        //               '⏰ Inside current run window (${_formatTime24(runTime)} – ${_formatTime24(runEndTime)}). Starting upload...',
-        //             );
-        //             await _executeUploadPass(
-        //               isScheduledRun: true,
-        //               windowEnd: activeNow.end,
-        //             );
-        //             return;
-        //           }
-        //
-        //           final next = computeNextScheduledRun(
-        //             now: now,
-        //             runTime: runTime,
-        //             runDays: runDays,
-        //           );
-        // Gene - Nov, 24, 2026: Use hasValidScheduleTarget and global frequency/monthlyDay on missed-window reschedule.
-        if (onCompletionAction == 'repeat' &&
-            enableSchedule &&
-            hasValidScheduleTarget) {
-          final activeNow = _computeActiveWindowFrom(now);
-          if (activeNow != null) {
-            _addLog(
-              '⏰ Inside current run window (${_formatTime24(runTime)} – ${_formatTime24(runEndTime)}). Starting upload...',
-            );
-            await _executeUploadPass(
-              isScheduledRun: true,
-              windowEnd: activeNow.end,
-            );
-            return;
-          }
-
-          final next = _computeNextRunFrom(now);
-          nextScheduledRun = next;
-          if (next != null) {
-            final formatted = DateFormat('dd/MM/yyyy HH:mm').format(next);
-            final windowSuffix = hasEndTimeLimit
-                ? ' (until ${_formatTime24(runEndTime)})'
-                : '';
-            currentStatus = '⏰ Scheduled — Next run: $formatted$windowSuffix';
-            _addLog('⏰ Rescheduled for next window: $formatted$windowSuffix.');
-          } else {
-            isScheduleArmed = false;
-            _scheduleTimer?.cancel();
-            _scheduleTimer = null;
-            currentStatus = '⏭ Missed scheduled window';
-          }
-        } else {
-          isScheduleArmed = false;
-          _scheduleTimer?.cancel();
-          _scheduleTimer = null;
-          currentStatus = '⏭ Missed scheduled window';
-        }
-        notifyListeners();
+        await _handleMissedScheduledWindow(
+          dueAt: dueAt,
+          windowEnd: windowEnd,
+          now: now,
+        );
         return;
+      }
+
+      if (pauseOnServerActivity) {
+        if (_scheduleEvalInFlight) return;
+        _scheduleEvalInFlight = true;
+        late final ServerIdleEvaluation eval;
+        try {
+          eval = await _serverIdleGate.evaluate(
+            idleMinutes: serverIdleMinutes,
+            sensitivity: serverActivitySensitivity,
+          );
+        } finally {
+          _scheduleEvalInFlight = false;
+        }
+
+        if (_disposed || _stopRequested || !isScheduleArmed || isUploading) {
+          return;
+        }
+
+        final afterEvalNow = _nowProvider();
+        if (windowEnd != null && !afterEvalNow.isBefore(windowEnd)) {
+          await _handleMissedScheduledWindow(
+            dueAt: dueAt,
+            windowEnd: windowEnd,
+            now: afterEvalNow,
+          );
+          return;
+        }
+
+        if (eval.warningMessage != null) {
+          _addLog(eval.warningMessage!);
+          await _fileLogger.info('FTP', eval.warningMessage!);
+        }
+
+        if (eval.shouldPause) {
+          final wasPaused = isPausedForServerActivity;
+          isPausedForServerActivity = true;
+          currentStatus = ServerIdleGate.formatWaitingStatus(
+            eval,
+            idleMinutes: serverIdleMinutes,
+          );
+          if (!wasPaused || eval.enteredBusy) {
+            final msg =
+                '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Delaying scheduled FTP upload until quiet for ${serverIdleMinutes}m...';
+            _addLog(msg);
+            await _fileLogger.info('FTP', msg);
+          }
+          notifyListeners();
+          return;
+        }
+
+        if (isPausedForServerActivity) {
+          isPausedForServerActivity = false;
+          final readyMsg =
+              '▶️ Server idle for ${serverIdleMinutes}m. Starting scheduled FTP upload...';
+          _addLog(readyMsg);
+          await _fileLogger.info('FTP', readyMsg);
+        }
       }
 
       nextScheduledRun = null;
@@ -2771,6 +3180,9 @@ class FtpFilesProvider with ChangeNotifier {
     _stopRequested = true;
     _windowExpired = false;
     _activeRunWindowEnd = null;
+    // Gene - Dec, 3, 2026: Unblock server-idle wait and reset monitor state on stop.
+    _completeServerIdleWait();
+    _serverIdleGate.reset();
     _scheduleTimer?.cancel();
     _scheduleTimer = null;
     isScheduleArmed = false;
@@ -3881,6 +4293,11 @@ class FtpFilesProvider with ChangeNotifier {
     _windowExpired = false;
     _activeRunWindowEnd = isScheduledRun ? windowEnd : null;
     isUploading = true;
+    // Gene - Dec, 3, 2026: Start periodic server-idle check for manual runs when enabled.
+    final bool startedTempTimer = !isScheduleArmed && pauseOnServerActivity;
+    if (startedTempTimer) {
+      _ensureScheduleTimerRunning();
+    }
     filesUploaded = 0;
     filesSkipped = 0;
     filesChecked = 0;
@@ -3996,7 +4413,47 @@ class FtpFilesProvider with ChangeNotifier {
       _addLog(windowMsg);
       await _fileLogger.info('FTP', windowMsg);
     }
+    // Gene - Dec, 3, 2026: Log and enforce pre-start server idle gate on manual FTP runs too.
+    if (pauseOnServerActivity) {
+      final idleCfgMsg =
+          '🛡️ Server idle gate active (wait ${serverIdleMinutes}m quiet, sensitivity: ${serverActivitySensitivity.label}).';
+      _addLog(idleCfgMsg);
+      await _fileLogger.info('FTP', idleCfgMsg);
+    }
     notifyListeners();
+
+    if (!isScheduledRun && pauseOnServerActivity && !_shouldAbortPass) {
+      late final ServerIdleEvaluation eval;
+      _scheduleEvalInFlight = true;
+      try {
+        eval = await _serverIdleGate.evaluate(
+          idleMinutes: serverIdleMinutes,
+          sensitivity: serverActivitySensitivity,
+        );
+      } finally {
+        _scheduleEvalInFlight = false;
+      }
+      if (!_disposed && !_shouldAbortPass) {
+        if (eval.warningMessage != null) {
+          _addLog(eval.warningMessage!);
+          await _fileLogger.info('FTP', eval.warningMessage!);
+        }
+        if (eval.shouldPause) {
+          isPausedForServerActivity = true;
+          _serverIdleResumeCompleter ??= Completer<void>();
+          currentStatus = ServerIdleGate.formatWaitingStatus(
+            eval,
+            idleMinutes: serverIdleMinutes,
+          );
+          final waitMsg =
+              '⏸ Server busy (${ServerIdleGate.formatActivity(eval.sample)}). Waiting until quiet for ${serverIdleMinutes}m...';
+          _addLog(waitMsg);
+          await _fileLogger.info('FTP', waitMsg);
+          notifyListeners();
+          await _waitWhilePausedForServerActivity();
+        }
+      }
+    }
 
     bool hadFatalError = false;
     int foldersProcessed = 0;
@@ -4006,7 +4463,16 @@ class FtpFilesProvider with ChangeNotifier {
       final needsConnection = !dryRun || skipIfExists;
 
       for (final entry in activeEntries) {
-        if (_shouldAbortPass || _checkWindowExpiration()) break;
+        // Gene - Dec, 3, 2026: Pause cleanly between sources when incoming server traffic is detected.
+        // if (_shouldAbortPass || _checkWindowExpiration()) break;
+        if (!(await _waitWhilePausedForServerActivity(
+          disconnectActiveClient: true,
+        ))) {
+          break;
+        }
+        if (_activeClient == null) {
+          client = null;
+        }
         final source = entry.source;
         final sourceUploadedStart = filesUploaded;
         final sourceSkippedStart = filesSkipped;
@@ -4029,7 +4495,16 @@ class FtpFilesProvider with ChangeNotifier {
         final workItems = await _buildWorkItems(source);
 
         for (final workItem in workItems) {
-          if (_shouldAbortPass || _checkWindowExpiration()) break;
+          // Gene - Dec, 3, 2026: Pause cleanly between folders when incoming server traffic is detected.
+          // if (_shouldAbortPass || _checkWindowExpiration()) break;
+          if (!(await _waitWhilePausedForServerActivity(
+            disconnectActiveClient: true,
+          ))) {
+            break;
+          }
+          if (_activeClient == null) {
+            client = null;
+          }
           foldersProcessed++;
           currentStatus = dryRun
               ? '🧪 Scanning ${p.basename(workItem.localDir)}...'
@@ -4044,7 +4519,16 @@ class FtpFilesProvider with ChangeNotifier {
           );
           //           if (_stopRequested) break;
           // Gene - Nov, 24, 2026: Stop before connecting or uploading if scan aborted by stop or window end.
-          if (_shouldAbortPass || _checkWindowExpiration()) break;
+          // Gene - Dec, 3, 2026: Pause after local scan before opening FTP connection if server is busy.
+          // if (_shouldAbortPass || _checkWindowExpiration()) break;
+          if (!(await _waitWhilePausedForServerActivity(
+            disconnectActiveClient: true,
+          ))) {
+            break;
+          }
+          if (_activeClient == null) {
+            client = null;
+          }
 
           final miniQueue = scanResult.matched;
           if (miniQueue.isEmpty) {
@@ -4161,7 +4645,37 @@ class FtpFilesProvider with ChangeNotifier {
           for (final item in miniQueue) {
             //             if (_stopRequested) break;
             // Gene - Nov, 24, 2026: Check stop or run-window expiration before each file.
-            if (_shouldAbortPass || _checkWindowExpiration()) break;
+            // Gene - Dec, 3, 2026: Pause cleanly between files when server is busy, then reconnect and refresh remote sizes.
+            // if (_shouldAbortPass || _checkWindowExpiration()) break;
+            if (!(await _waitWhilePausedForServerActivity(
+              disconnectActiveClient: true,
+            ))) {
+              break;
+            }
+            if (_activeClient == null) {
+              client = null;
+            }
+            if (needsConnection && client == null) {
+              currentStatus = dryRun
+                  ? '🧪 Dry run: reconnecting to ${config.host}...'
+                  : '🔌 Reconnecting to ${config.host}...';
+              notifyListeners();
+              final reconnected = _clientFactory(config);
+              _activeClient = reconnected;
+              await reconnected.connect();
+              client = reconnected;
+              final prep = await _prepareRemoteFolder(
+                client,
+                workItem.remoteDir,
+              );
+              if (!prep.ok) {
+                throw Exception(
+                  'Cannot access or create remote directory "$remoteDisplay"',
+                );
+              }
+              remoteSizes = prep.sizes;
+              if (_shouldAbortPass || _checkWindowExpiration()) break;
+            }
             final fileName = p.basename(item.file.path);
 
             if (skipIfExists && client != null) {
@@ -4230,7 +4744,16 @@ class FtpFilesProvider with ChangeNotifier {
               for (int attempt = 1; attempt <= maxAttempts; attempt++) {
                 //                 if (_stopRequested) break;
                 // Gene - Nov, 24, 2026: Abort retry attempts if stop requested or run window ended.
-                if (_shouldAbortPass || _checkWindowExpiration()) break;
+                // Gene - Dec, 3, 2026: Pause cleanly before retry attempts if server is busy.
+                // if (_shouldAbortPass || _checkWindowExpiration()) break;
+                if (!(await _waitWhilePausedForServerActivity(
+                  disconnectActiveClient: true,
+                ))) {
+                  break;
+                }
+                if (_activeClient == null) {
+                  client = null;
+                }
                 try {
                   if (client == null) {
                     final freshClient = _clientFactory(config);
@@ -4580,6 +5103,13 @@ class FtpFilesProvider with ChangeNotifier {
       final stoppedByWindow = _windowExpired && !_stopRequested;
       _activeRunWindowEnd = null;
       _windowExpired = false;
+      // Gene - Dec, 3, 2026: Clear server-idle wait/monitor state and temp timer when FTP upload ends.
+      _completeServerIdleWait();
+      _serverIdleGate.reset();
+      if (startedTempTimer && !isScheduleArmed && !_stopRequested) {
+        _scheduleTimer?.cancel();
+        _scheduleTimer = null;
+      }
       _clearActiveUploadProgress();
       _activeClient = null;
       await client?.disconnect();

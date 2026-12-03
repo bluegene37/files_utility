@@ -9,6 +9,8 @@ import '../widgets/history_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/help_shortcut_wrapper.dart';
 import '../services/window_service.dart';
+// Gene - Dec, 3, 2026: Import reusable server idle schedule row widget.
+import '../widgets/server_idle_schedule_row.dart';
 
 class TransferFilesScreen extends StatelessWidget {
   const TransferFilesScreen({super.key});
@@ -1225,6 +1227,19 @@ class TransferFilesScreen extends StatelessWidget {
                               ),
                             ],
                           ),
+                        ),
+                        // Gene - Dec, 3, 2026: Show server idle gate controls inside Transfer schedule settings.
+                        const SizedBox(height: 10),
+                        ServerIdleScheduleRow(
+                          keyPrefix: 'transfer',
+                          enabled: provider.pauseOnServerActivity,
+                          idleMinutes: provider.serverIdleMinutes,
+                          sensitivity: provider.serverActivitySensitivity,
+                          disabled: provider.isProcessing,
+                          onEnabledChanged: provider.setPauseOnServerActivity,
+                          onIdleMinutesChanged: provider.setServerIdleMinutes,
+                          onSensitivityChanged:
+                              provider.setServerActivitySensitivity,
                         ),
                         const SizedBox(height: 12),
                         Divider(color: context.border, thickness: 1),
