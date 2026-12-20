@@ -54,6 +54,11 @@ pub fn filename_key(name: &OsStr) -> FilenameKey {
     name.to_os_string()
 }
 
+/// Converts a NUL-terminated C string pointer into an owned UTF-8 `String`.
+///
+/// # Safety
+/// If `ptr` is non-null, it must point to a valid, NUL-terminated C string
+/// readable for the duration of this call.
 pub unsafe fn c_str_to_string(ptr: *const c_char) -> Option<String> {
     if ptr.is_null() {
         return None;
@@ -95,9 +100,55 @@ pub fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+// pub fn lexical_equal_or_within(norm_parent: &Path, candidate: &Path) -> bool {
+//     let norm_candidate = normalize_lexical(candidate);
+//     norm_candidate == norm_parent || norm_candidate.starts_with(norm_parent)
+// }
+// Gene - Dec, 20, 2026: Compare Windows paths case-insensitively so nested destinations with different casing get skipped.
+#[cfg(any(windows, test))]
+pub fn components_equal_or_within_ci(norm_parent: &Path, norm_candidate: &Path) -> bool {
+    let parent_iter = norm_parent.components();
+    let mut candidate_iter = norm_candidate.components();
+    for p_comp in parent_iter {
+        let Some(c_comp) = candidate_iter.next() else {
+            return false;
+        };
+        let p_str = p_comp.as_os_str().to_string_lossy().to_lowercase();
+        let c_str = c_comp.as_os_str().to_string_lossy().to_lowercase();
+        if p_str != c_str {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn lexical_equal_or_within(norm_parent: &Path, candidate: &Path) -> bool {
     let norm_candidate = normalize_lexical(candidate);
-    norm_candidate == norm_parent || norm_candidate.starts_with(norm_parent)
+    #[cfg(windows)]
+    {
+        components_equal_or_within_ci(norm_parent, &norm_candidate)
+    }
+    #[cfg(not(windows))]
+    {
+        norm_candidate == norm_parent || norm_candidate.starts_with(norm_parent)
+    }
+}
+
+// Gene - Dec, 20, 2026: Add Windows extended-length prefix for paths near or past MAX_PATH.
+#[cfg(any(windows, test))]
+pub fn format_windows_extended_path(raw: &str) -> String {
+    if raw.starts_with(r"\\?\") || raw.starts_with(r"\\.\") || raw.len() < 240 {
+        return raw.to_string();
+    }
+    let normalized = raw.replace('/', "\\");
+    if let Some(rest) = normalized.strip_prefix(r"\\") {
+        return format!(r"\\?\UNC\{rest}");
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return format!(r"\\?\{normalized}");
+    }
+    raw.to_string()
 }
 
 pub fn relative_dir_string(dir: &Path, root: &Path) -> String {
@@ -166,6 +217,10 @@ mod win32_fs {
     use std::sync::atomic::AtomicI32;
 
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    // Gene - Dec, 20, 2026: Constants for clearing read-only attributes on Windows overwrite/delete.
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
+    const INVALID_FILE_ATTRIBUTES: u32 = u32::MAX;
     const ERROR_FILE_EXISTS: i32 = 80;
     const ERROR_ALREADY_EXISTS: i32 = 183;
     const ERROR_REQUEST_ABORTED: i32 = 1235;
@@ -191,13 +246,36 @@ mod win32_fs {
             lpNewFileName: *const u16,
             dwFlags: u32,
         ) -> i32;
+
+        fn GetFileAttributesW(lpFileName: *const u16) -> u32;
+
+        fn SetFileAttributesW(lpFileName: *const u16, dwFileAttributes: u32) -> i32;
     }
 
+    // fn to_wide_null(path: &Path) -> Vec<u16> {
+    //     path.as_os_str()
+    //         .encode_wide()
+    //         .chain(std::iter::once(0))
+    //         .collect()
+    // }
+    // Gene - Dec, 20, 2026: Normalize and apply \\?\ or \\?\UNC\ prefix for long Windows paths.
     fn to_wide_null(path: &Path) -> Vec<u16> {
-        path.as_os_str()
+        let norm = super::normalize_lexical(path);
+        let extended = super::format_windows_extended_path(&norm.to_string_lossy());
+        std::ffi::OsStr::new(&extended)
             .encode_wide()
             .chain(std::iter::once(0))
             .collect()
+    }
+
+    pub fn clear_readonly(path: &Path) {
+        let w = to_wide_null(path);
+        let attrs = unsafe { GetFileAttributesW(w.as_ptr()) };
+        if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) != 0 {
+            unsafe {
+                let _ = SetFileAttributesW(w.as_ptr(), attrs & !FILE_ATTRIBUTE_READONLY);
+            }
+        }
     }
 
     pub fn move_no_overwrite(src: &Path, dst: &Path) -> Result<(), WinMoveErr> {
@@ -214,6 +292,19 @@ mod win32_fs {
         }
     }
 
+    // pub fn move_replace(src: &Path, dst: &Path) -> Result<(), String> {
+    //     let src_w = to_wide_null(src);
+    //     let dst_w = to_wide_null(dst);
+    //     let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+    //     if ok != 0 {
+    //         return Ok(());
+    //     }
+    //     Err(format!(
+    //         "MoveFileExW failed: {}",
+    //         io::Error::last_os_error()
+    //     ))
+    // }
+    // Gene - Dec, 20, 2026: Retry MoveFileExW after clearing read-only attribute on an existing destination file.
     pub fn move_replace(src: &Path, dst: &Path) -> Result<(), String> {
         let src_w = to_wide_null(src);
         let dst_w = to_wide_null(dst);
@@ -221,10 +312,20 @@ mod win32_fs {
         if ok != 0 {
             return Ok(());
         }
-        Err(format!(
-            "MoveFileExW failed: {}",
-            io::Error::last_os_error()
-        ))
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(ERROR_ACCESS_DENIED) {
+            clear_readonly(dst);
+            let retry_ok =
+                unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING) };
+            if retry_ok != 0 {
+                return Ok(());
+            }
+            return Err(format!(
+                "MoveFileExW failed: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        Err(format!("MoveFileExW failed: {err}"))
     }
 
     pub fn copy_file_ex(src: &Path, dst: &Path, cancel_flag: &AtomicI32) -> Result<(), String> {
@@ -325,16 +426,46 @@ mod win32_fs {
 //     result
 // }
 // Gene - Nov, 26, 2026: Preserve mtime on read-only copied files and force-clean read-only .part temp files.
-fn remove_temp_file_force(path: &Path) {
-    if fs::remove_file(path).is_err() {
+// fn remove_temp_file_force(path: &Path) {
+//     if fs::remove_file(path).is_err() {
+//         if let Ok(meta) = fs::symlink_metadata(path) {
+//             let mut perms = meta.permissions();
+//             if perms.readonly() {
+//                 perms.set_readonly(false);
+//                 let _ = fs::set_permissions(path, perms);
+//                 let _ = fs::remove_file(path);
+//             }
+//         }
+//     }
+// }
+// Gene - Dec, 20, 2026: Clear only owner-write bit on Unix (avoid world-writable mode) or read-only flag on Windows.
+pub fn clear_readonly_if_needed(path: &Path) {
+    #[cfg(windows)]
+    {
+        win32_fs::clear_readonly(path);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = fs::symlink_metadata(path) {
             let mut perms = meta.permissions();
-            if perms.readonly() {
-                perms.set_readonly(false);
+            let mode = perms.mode();
+            if (mode & 0o200) == 0 {
+                perms.set_mode(mode | 0o200);
                 let _ = fs::set_permissions(path, perms);
-                let _ = fs::remove_file(path);
             }
         }
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        let _ = path;
+    }
+}
+
+fn remove_temp_file_force(path: &Path) {
+    if fs::remove_file(path).is_err() {
+        clear_readonly_if_needed(path);
+        let _ = fs::remove_file(path);
     }
 }
 
@@ -458,8 +589,15 @@ pub fn fast_move_no_overwrite(
         false,
     )?;
 
-    if let Err(del_err) = fs::remove_file(src_file) {
-        return Ok(MoveOutcome::CopiedSourceDeleteFailed(del_err.to_string()));
+    // if let Err(del_err) = fs::remove_file(src_file) {
+    //     return Ok(MoveOutcome::CopiedSourceDeleteFailed(del_err.to_string()));
+    // }
+    // Gene - Dec, 20, 2026: Clear read-only flag on source before failing cross-volume move cleanup.
+    if fs::remove_file(src_file).is_err() {
+        clear_readonly_if_needed(src_file);
+        if let Err(del_err) = fs::remove_file(src_file) {
+            return Ok(MoveOutcome::CopiedSourceDeleteFailed(del_err.to_string()));
+        }
     }
 
     Ok(MoveOutcome::Moved)
@@ -508,5 +646,62 @@ mod tests {
         }
         assert!(handle.is_finished());
         finish_handle_nonblocking(handle);
+    }
+
+    // Gene - Dec, 20, 2026: Cover case-insensitive path checks and Windows extended-length path formatting.
+    #[test]
+    fn components_equal_or_within_ci_handles_case_and_boundaries() {
+        assert!(components_equal_or_within_ci(
+            Path::new("/Backup"),
+            Path::new("/backup/out")
+        ));
+        assert!(!components_equal_or_within_ci(
+            Path::new("/Backup"),
+            Path::new("/Backup2")
+        ));
+        assert!(components_equal_or_within_ci(
+            Path::new("/NAS/Share/A"),
+            Path::new("/nas/share/a/sub")
+        ));
+        #[cfg(windows)]
+        {
+            assert!(components_equal_or_within_ci(
+                Path::new(r"D:\Backup"),
+                Path::new(r"d:\backup\out")
+            ));
+            assert!(!components_equal_or_within_ci(
+                Path::new(r"D:\Backup"),
+                Path::new(r"D:\Backup2")
+            ));
+            assert!(components_equal_or_within_ci(
+                Path::new(r"\\NAS\Share\A"),
+                Path::new(r"\\nas\share\a\sub")
+            ));
+        }
+    }
+
+    #[test]
+    fn format_windows_extended_path_prefixes_only_long_paths() {
+        let short_path = r"C:\short\file.txt";
+        assert_eq!(format_windows_extended_path(short_path), short_path);
+
+        let long_drive = format!(r"D:\{}\file.txt.part", "a".repeat(240));
+        assert_eq!(
+            format_windows_extended_path(&long_drive),
+            format!(r"\\?\{long_drive}")
+        );
+
+        let long_unc_body = format!(r"NAS\Share\{}\file.txt.part", "b".repeat(240));
+        let long_unc = format!(r"\\{long_unc_body}");
+        assert_eq!(
+            format_windows_extended_path(&long_unc),
+            format!(r"\\?\UNC\{long_unc_body}")
+        );
+
+        let prefixed = format!(r"\\?\D:\{}\file.txt", "c".repeat(240));
+        assert_eq!(format_windows_extended_path(&prefixed), prefixed);
+
+        let device = format!(r"\\.\pipe\{}", "d".repeat(240));
+        assert_eq!(format_windows_extended_path(&device), device);
     }
 }

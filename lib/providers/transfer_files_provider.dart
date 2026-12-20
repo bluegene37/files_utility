@@ -158,7 +158,9 @@ class TransferFilesProvider with ChangeNotifier {
 
   // Completion behavior: 'pause' = wait and re-run at next start time,
   // 'stop' = fully stop when done.
-  String onCompletionAction = 'pause'; // 'pause' or 'stop'
+  // Gene - Dec, 20, 2026: Default to stop so first-time runs without a schedule unlock the UI when done.
+  // String onCompletionAction = 'pause'; // 'pause' or 'stop'
+  String onCompletionAction = 'stop'; // 'pause' or 'stop'
 
   // Gene - Dec, 3, 2026: Server idle gate settings and state to wait on incoming traffic.
   bool pauseOnServerActivity = false;
@@ -336,7 +338,9 @@ class TransferFilesProvider with ChangeNotifier {
       runDays[day] = db.getBool('transfer_runDay_$day') ?? false;
     }
 
-    onCompletionAction = db.getString('transfer_onCompletionAction') ?? 'pause';
+    // Gene - Dec, 20, 2026: Default saved unset completion action to stop.
+    // onCompletionAction = db.getString('transfer_onCompletionAction') ?? 'pause';
+    onCompletionAction = db.getString('transfer_onCompletionAction') ?? 'stop';
 
     // Gene - Dec, 3, 2026: Load server idle gate settings for Transfer.
     pauseOnServerActivity =
@@ -1123,11 +1127,21 @@ class TransferFilesProvider with ChangeNotifier {
       destPath: destPath,
     );
 
+    // if (lastScannedDir != null) {
+    //   _addLog('⏳ Resuming from directory: [$lastScannedDir]');
+    //   await _fileLogger.info(
+    //     'Transfer',
+    //     'Resuming from directory: [$lastScannedDir]',
+    //   );
+    // }
+    // Gene - Dec, 20, 2026: Say clearly that saved counters were restored and remaining files are scanned from source.
     if (lastScannedDir != null) {
-      _addLog('⏳ Resuming from directory: [$lastScannedDir]');
+      _addLog(
+        '⏳ Restored saved counters (last checkpoint: [$lastScannedDir]); scanning remaining files from source...',
+      );
       await _fileLogger.info(
         'Transfer',
-        'Resuming from directory: [$lastScannedDir]',
+        'Restored saved counters (last checkpoint: [$lastScannedDir]); scanning remaining files from source.',
       );
     }
 
@@ -1516,10 +1530,12 @@ class TransferFilesProvider with ChangeNotifier {
     _serverIdleGate.reset();
 
     // Gene - Dec, 2, 2026: Clear the completed run's checkpoint file before scheduling the next daily run.
+    // Gene - Dec, 20, 2026: Only schedule a next run when Run Time is enabled so unscheduled runs stop cleanly.
     // if (!wasStopped && onCompletionAction == 'pause') {
     //   _scheduleNextRun();
     // } else {
-    if (!wasStopped && onCompletionAction == 'pause') {
+    // if (!wasStopped && onCompletionAction == 'pause') {
+    if (!wasStopped && enableTimeWindow && onCompletionAction == 'pause') {
       await clearProgress(resetCounters: false);
       if (_isDisposed || _stopRequested) return;
       _scheduleNextRun();

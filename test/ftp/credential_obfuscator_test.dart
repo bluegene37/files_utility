@@ -1,4 +1,6 @@
 // Gene - Nov, 21, 2026: Unit tests for CredentialObfuscator encode/decode/redact behavior.
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:files_utility/services/credential_obfuscator.dart';
 
@@ -16,7 +18,12 @@ void main() {
           secret,
           profileId: 'prof_1',
         );
-        expect(encoded, startsWith('v1:'));
+        // Gene - Dec, 20, 2026: Expect DPAPI prefix on Windows and XOR v1: prefix elsewhere.
+        // expect(encoded, startsWith('v1:'));
+        expect(
+          encoded,
+          Platform.isWindows ? startsWith('dpapi:v1:') : startsWith('v1:'),
+        );
         expect(encoded, isNot(contains(secret)));
         final decoded = CredentialObfuscator.decode(
           encoded,
@@ -69,6 +76,15 @@ void main() {
         CredentialObfuscator.decode('legacy_plain', profileId: 'p1'),
         'legacy_plain',
       );
+      // Gene - Dec, 20, 2026: Reject malformed DPAPI strings and keep legacy v1: decoding working.
+      expect(
+        CredentialObfuscator.decode(
+          'dpapi:v1:not-valid-base64!!!',
+          profileId: 'p1',
+        ),
+        '',
+      );
+      expect(CredentialObfuscator.decode('dpapi:v1:', profileId: 'p1'), '');
     });
 
     test(

@@ -1293,7 +1293,11 @@ class FtpFilesProvider with ChangeNotifier {
 
   void setSourcePath(String? path) {
     sourcePath = _sanitizePath(path);
-    if (sourcePath != null) {
+    // Gene - Dec, 20, 2026: Skip writing recent directories when persistSettings is false.
+    // if (sourcePath != null) {
+    //   LocalDbService().addRecentDirectory(sourcePath!);
+    // }
+    if (sourcePath != null && _persistSettings) {
       LocalDbService().addRecentDirectory(sourcePath!);
     }
     _saveSettings();
@@ -1349,7 +1353,11 @@ class FtpFilesProvider with ChangeNotifier {
     uploadSources[index] = clean == null
         ? uploadSources[index].copyWith(clearLocalPath: true)
         : uploadSources[index].copyWith(localPath: clean);
-    if (clean != null) {
+    // Gene - Dec, 20, 2026: Skip writing recent directories when persistSettings is false.
+    // if (clean != null) {
+    //   LocalDbService().addRecentDirectory(clean);
+    // }
+    if (clean != null && _persistSettings) {
       LocalDbService().addRecentDirectory(clean);
     }
     _saveSettings();
@@ -4120,6 +4128,73 @@ class FtpFilesProvider with ChangeNotifier {
   //     }
   //   }
   // Gene - Nov, 23, 2026: Added log retention pruning, audit date/scan logging, lazy connect + idle reconnect recovery, live progress, SIZE warning, and error status tracking.
+  // Gene - Dec, 20, 2026: Retry initial connect and post-pause reconnect up to retryCount instead of aborting the whole pass.
+  Future<({FtpClientAdapter? client, Map<String, int?>? sizes, bool aborted})>
+  _connectAndPrepareRemoteFolder({
+    required FtpConnectionConfig config,
+    required String remoteDir,
+    required String remoteDisplay,
+    required bool isReconnect,
+    FtpClientAdapter? existingClient,
+  }) async {
+    final maxAttempts = retryCount.clamp(1, 10);
+    FtpClientAdapter? active = existingClient;
+    for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (_shouldAbortPass || _checkWindowExpiration()) {
+        return (client: active, sizes: null, aborted: true);
+      }
+      try {
+        if (active == null) {
+          currentStatus = dryRun
+              ? '🧪 Dry run: ${isReconnect ? "reconnecting" : "connecting"} to ${config.host}...'
+              : '🔌 ${isReconnect ? "Reconnecting" : "Connecting"} to ${config.host}...';
+          notifyListeners();
+          final freshClient = _clientFactory(config);
+          _activeClient = freshClient;
+          await freshClient.connect();
+          active = freshClient;
+          if (!isReconnect && attempt == 1) {
+            _addLog('✅ Connected to ${config.displayEndpoint()}');
+            await _fileLogger.info(
+              'FTP',
+              'Connected to ${config.displayEndpoint()}',
+            );
+          }
+        }
+        final prep = await _prepareRemoteFolder(active, remoteDir);
+        if (!prep.ok) {
+          throw Exception(
+            'Cannot access or create remote directory "$remoteDisplay"',
+          );
+        }
+        return (client: active, sizes: prep.sizes, aborted: false);
+      } catch (err) {
+        if (_shouldAbortPass || _checkWindowExpiration()) {
+          return (client: active, sizes: null, aborted: true);
+        }
+        final safeErr = CredentialObfuscator.redact(err.toString(), password);
+        await active?.disconnect();
+        active = null;
+        _activeClient = null;
+        if (attempt < maxAttempts) {
+          final warnMsg =
+              '⚠️ Connection interrupted for "$remoteDisplay" (attempt $attempt/$maxAttempts: $safeErr). Retrying in ${retryDelaySeconds}s...';
+          _addLog(warnMsg);
+          await _fileLogger.error('FTP', warnMsg);
+          notifyListeners();
+          await _cancellableDelay(Duration(seconds: retryDelaySeconds));
+        } else {
+          final msg =
+              '❌ Cannot access or create remote directory "$remoteDisplay": $safeErr';
+          _addLog(msg);
+          await _fileLogger.error('FTP', msg);
+          errors++;
+        }
+      }
+    }
+    return (client: null, sizes: null, aborted: false);
+  }
+
   Future<({bool ok, Map<String, int?>? sizes})> _prepareRemoteFolder(
     FtpClientAdapter activeClient,
     String remoteDir,
@@ -4550,96 +4625,28 @@ class FtpFilesProvider with ChangeNotifier {
             '${workItem.localDir} -> ${scanResult.checkedCount} checked, ${miniQueue.length} matched for $remoteDisplay',
           );
 
-          // Step B: Connect lazily if needed, prepare remote directory (with 1-time reconnect recovery), and upload immediately.
+          // Step B: Connect lazily if needed, prepare remote directory with retry recovery, and upload immediately.
           Map<String, int?>? remoteSizes;
           if (needsConnection) {
-            if (client == null) {
-              currentStatus = dryRun
-                  ? '🧪 Dry run: connecting to ${config.host}...'
-                  : '🔌 Connecting to ${config.host}...';
-              notifyListeners();
-              client = _clientFactory(config);
-              _activeClient = client;
-              await client.connect();
-              _addLog('✅ Connected to ${config.displayEndpoint()}');
-              await _fileLogger.info(
-                'FTP',
-                'Connected to ${config.displayEndpoint()}',
-              );
-            }
-
-            bool folderReady = false;
-            try {
-              final prep = await _prepareRemoteFolder(
-                client,
-                workItem.remoteDir,
-              );
-              if (!prep.ok) {
-                throw Exception(
-                  'Cannot access or create remote directory "$remoteDisplay"',
-                );
-              }
-              remoteSizes = prep.sizes;
-              folderReady = true;
-            } catch (dirErr) {
-              //               if (_stopRequested) break;
-              // Gene - Nov, 24, 2026: Break cleanly without reconnect or error when aborted by stop or window end.
-              if (_shouldAbortPass || _checkWindowExpiration()) break;
-              final safeDirErr = CredentialObfuscator.redact(
-                dirErr.toString(),
-                password,
-              );
-              final reconnWarn =
-                  '⚠️ Connection interrupted before "$remoteDisplay" ($safeDirErr) — reconnecting...';
-              _addLog(reconnWarn);
-              await _fileLogger.error('FTP', reconnWarn);
-
-              await client.disconnect();
-              client = null;
-              _activeClient = null;
-
-              try {
-                final freshClient = _clientFactory(config);
-                _activeClient = freshClient;
-                await freshClient.connect();
-                client = freshClient;
-                final retryPrep = await _prepareRemoteFolder(
-                  client,
-                  workItem.remoteDir,
-                );
-                if (!retryPrep.ok) {
-                  throw Exception(
-                    'Cannot access or create remote directory "$remoteDisplay"',
-                  );
-                }
-                remoteSizes = retryPrep.sizes;
-                folderReady = true;
-              } catch (retryErr) {
-                // Gene - Nov, 24, 2026: Skip error logging if reconnect aborted by stop or run-window expiration.
-                if (_shouldAbortPass || _checkWindowExpiration()) break;
-                final safeRetryErr = CredentialObfuscator.redact(
-                  retryErr.toString(),
-                  password,
-                );
-                final msg =
-                    '❌ Cannot access or create remote directory "$remoteDisplay": $safeRetryErr';
-                _addLog(msg);
-                await _fileLogger.error('FTP', msg);
-                await client?.disconnect();
-                client = null;
-                _activeClient = null;
-                errors++;
-              }
-            }
-
-            //             if (!folderReady || _stopRequested) {
-            // Gene - Nov, 24, 2026: Break or skip folder cleanly when aborted by stop or window expiration.
-            if (_shouldAbortPass || _checkWindowExpiration()) {
+            // Gene - Dec, 20, 2026: Use retry helper for initial connect and remote folder prep.
+            // (Previous single-attempt connect and inline reconnect block replaced by _connectAndPrepareRemoteFolder below.)
+            final connResult = await _connectAndPrepareRemoteFolder(
+              config: config,
+              remoteDir: workItem.remoteDir,
+              remoteDisplay: remoteDisplay,
+              isReconnect: false,
+              existingClient: client,
+            );
+            client = connResult.client;
+            if (connResult.aborted ||
+                _shouldAbortPass ||
+                _checkWindowExpiration()) {
               break;
             }
-            if (!folderReady) {
+            if (client == null) {
               continue;
             }
+            remoteSizes = connResult.sizes;
           }
 
           for (final item in miniQueue) {
@@ -4656,25 +4663,40 @@ class FtpFilesProvider with ChangeNotifier {
               client = null;
             }
             if (needsConnection && client == null) {
-              currentStatus = dryRun
-                  ? '🧪 Dry run: reconnecting to ${config.host}...'
-                  : '🔌 Reconnecting to ${config.host}...';
-              notifyListeners();
-              final reconnected = _clientFactory(config);
-              _activeClient = reconnected;
-              await reconnected.connect();
-              client = reconnected;
-              final prep = await _prepareRemoteFolder(
-                client,
-                workItem.remoteDir,
+              // Gene - Dec, 20, 2026: Retry reconnect after server-busy pause instead of aborting the pass.
+              // currentStatus = dryRun
+              //     ? '🧪 Dry run: reconnecting to ${config.host}...'
+              //     : '🔌 Reconnecting to ${config.host}...';
+              // notifyListeners();
+              // final reconnected = _clientFactory(config);
+              // _activeClient = reconnected;
+              // await reconnected.connect();
+              // client = reconnected;
+              // final prep = await _prepareRemoteFolder(
+              //   client,
+              //   workItem.remoteDir,
+              // );
+              // if (!prep.ok) {
+              //   throw Exception(
+              //     'Cannot access or create remote directory "$remoteDisplay"',
+              //   );
+              // }
+              // remoteSizes = prep.sizes;
+              // if (_shouldAbortPass || _checkWindowExpiration()) break;
+              final reconn = await _connectAndPrepareRemoteFolder(
+                config: config,
+                remoteDir: workItem.remoteDir,
+                remoteDisplay: remoteDisplay,
+                isReconnect: true,
               );
-              if (!prep.ok) {
-                throw Exception(
-                  'Cannot access or create remote directory "$remoteDisplay"',
-                );
+              client = reconn.client;
+              if (reconn.aborted ||
+                  _shouldAbortPass ||
+                  _checkWindowExpiration() ||
+                  client == null) {
+                break;
               }
-              remoteSizes = prep.sizes;
-              if (_shouldAbortPass || _checkWindowExpiration()) break;
+              remoteSizes = reconn.sizes;
             }
             final fileName = p.basename(item.file.path);
 

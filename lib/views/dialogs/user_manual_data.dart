@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../app_info.dart';
 import '../../models/manual_topic.dart';
 
 /// Centralized repository containing all offline-first user manual documentation,
@@ -16,7 +17,13 @@ class UserManualData {
   }
 
   /// All documentation topics in logical reading order.
-  static final List<ManualTopic> topics = [
+  // Gene - Dec, 20, 2026: Build topics from isStoreBuild so Store builds hide self-updater docs.
+  // static final List<ManualTopic> topics = [
+  static List<ManualTopic> get topics => buildTopics();
+
+  static List<ManualTopic> buildTopics({
+    bool isStoreBuild = AppInfo.isStoreBuild,
+  }) => [
     // 1. Getting Started & Overview
     const ManualTopic(
       id: 'getting_started',
@@ -668,11 +675,11 @@ class UserManualData {
     ),
 
     // 8. Settings, Permissions & Troubleshooting
-    const ManualTopic(
+    ManualTopic(
       id: 'troubleshooting',
       title: 'Settings, Permissions & Troubleshooting',
-      subtitle:
-          'OS permissions, storage locations, update manager, and diagnostics',
+      // subtitle: 'OS permissions, storage locations, update manager, and diagnostics',
+      subtitle: 'OS permissions, storage locations, updates, and diagnostics',
       icon: Icons.build_circle_rounded,
       badge: 'Support',
       keywords: [
@@ -686,7 +693,7 @@ class UserManualData {
         'faq',
       ],
       sections: [
-        ManualSection(
+        const ManualSection(
           title: 'macOS & Windows Storage Permissions',
           description:
               'When accessing protected external drives, network shares, or system folders, operating system permissions must be granted:',
@@ -699,21 +706,36 @@ class UserManualData {
               'If directory browsing shows "Permission Denied" errors, verify Full Disk Access in macOS settings.',
           tags: ['permissions', 'macos', 'windows', 'security'],
         ),
-        ManualSection(
+        const ManualSection(
           title: 'Local Database & Storage Locations',
           // Gene - Dec, 3, 2026: include genexis.dev privacy policy URL in manual
           // description:
           //     'Files Utility stores all user data locally on your system in the Application Support directory (under standard OS path conventions). No telemetry or file paths are ever transmitted over the network.',
+          // Gene - Dec, 20, 2026: Mention one-time copy from legacy Documents/FilesUtility folder.
           description:
-              'Files Utility stores all user data locally on your system in the Application Support directory (under standard OS path conventions). No telemetry or file paths are ever transmitted over the network. Privacy policy: https://genexis.dev/privacy',
+              'Files Utility stores profiles, run history, logs, and checkpoints in your OS Application Support folder. If you upgraded from an older version that stored data in Documents/FilesUtility, the app copies it over on first launch. No telemetry or file paths leave your computer. Privacy policy: https://genexis.dev/privacy',
           tags: ['storage-paths', 'privacy', 'sqlite'],
         ),
-        ManualSection(
-          title: 'In-App Update Manager',
-          description:
-              'Files Utility features a built-in semantic versioning update checker. Click the update check button in the header bar or configure automatic checks on startup. When an update is available, you can review the release notes and update directly.',
-          tags: ['updates', 'semver', 'maintenance'],
-        ),
+        // Gene - Dec, 20, 2026: Show Store-appropriate update text when STORE_BUILD is enabled.
+        // ManualSection(
+        //   title: 'In-App Update Manager',
+        //   description:
+        //       'Files Utility features a built-in semantic versioning update checker. Click the update check button in the header bar or configure automatic checks on startup. When an update is available, you can review the release notes and update directly.',
+        //   tags: ['updates', 'semver', 'maintenance'],
+        // ),
+        isStoreBuild
+            ? const ManualSection(
+                title: 'Application Updates',
+                description:
+                    'Microsoft Store builds receive updates automatically through the Microsoft Store app. No separate in-app updater is used.',
+                tags: ['updates', 'microsoft-store', 'maintenance'],
+              )
+            : const ManualSection(
+                title: 'In-App Update Manager',
+                description:
+                    'Files Utility features a built-in semantic versioning update checker. Click the update check button in the header bar or configure automatic checks on startup. When an update is available, you can review the release notes and update directly.',
+                tags: ['updates', 'semver', 'maintenance'],
+              ),
       ],
     ),
   ];

@@ -775,12 +775,36 @@ fn delete_if_matches_range(
         return;
     }
 
-    match fs::remove_file(file_path) {
+    // match fs::remove_file(file_path) {
+    //     Ok(()) => {
+    //         let count = state.deleted.fetch_add(1, Ordering::Relaxed) + 1;
+    //         if log_interval == 1 {
+    //             state.push_log(format!("✓ Deleted: {file_name}"));
+    //         } else if log_interval > 0 && count % log_interval == 0 {
+    //             state.push_log(format!(
+    //                 "✓ Deleted {log_interval} files (total: {count}) – latest: {file_name}"
+    //             ));
+    //         }
+    //     }
+    //     Err(e) => {
+    //         state.errors.fetch_add(1, Ordering::Relaxed);
+    //         state.push_error_log(format!("✗ Failed to delete {file_name}: {e}"));
+    //     }
+    // }
+    // Gene - Dec, 20, 2026: Clear read-only attribute and retry once when deleting read-only files on Windows.
+    let remove_res = match fs::remove_file(file_path) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            crate::common::clear_readonly_if_needed(file_path);
+            fs::remove_file(file_path)
+        }
+    };
+    match remove_res {
         Ok(()) => {
             let count = state.deleted.fetch_add(1, Ordering::Relaxed) + 1;
             if log_interval == 1 {
                 state.push_log(format!("✓ Deleted: {file_name}"));
-            } else if log_interval > 0 && count % log_interval == 0 {
+            } else if log_interval > 0 && count.is_multiple_of(log_interval) {
                 state.push_log(format!(
                     "✓ Deleted {log_interval} files (total: {count}) – latest: {file_name}"
                 ));
@@ -1039,6 +1063,11 @@ fn build_delete_poll_json(state: &DeleteSharedState) -> String {
     json
 }
 
+/// Starts an asynchronous native delete job.
+///
+/// # Safety
+/// `cfg` must be null or point to a valid `DeleteConfigC` whose pointers remain
+/// readable for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn delete_engine_start(cfg: *const DeleteConfigC) -> *mut DeleteJob {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1059,7 +1088,12 @@ pub unsafe extern "C" fn delete_engine_start(cfg: *const DeleteConfigC) -> *mut 
         let mut raw_ranges: Vec<(i64, i64)> = Vec::with_capacity(raw.ranges_len);
         if !raw.ranges_ptr.is_null() && raw.ranges_len > 0 {
             let slice = std::slice::from_raw_parts(raw.ranges_ptr, raw.ranges_len * 2);
-            for pair in slice.chunks_exact(2) {
+            // Gene - Dec, 20, 2026: Use as_chunks to match clippy's fixed-size pair check.
+            // for pair in slice.chunks_exact(2) {
+            //     raw_ranges.push((pair[0], pair[1]));
+            // }
+            let (pairs, _) = slice.as_chunks::<2>();
+            for pair in pairs {
                 raw_ranges.push((pair[0], pair[1]));
             }
         }
@@ -1106,6 +1140,11 @@ pub unsafe extern "C" fn delete_engine_start(cfg: *const DeleteConfigC) -> *mut 
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Requests cancellation of a running delete job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `delete_engine_start` that
+/// has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn delete_engine_stop(job: *mut DeleteJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1118,6 +1157,11 @@ pub unsafe extern "C" fn delete_engine_stop(job: *mut DeleteJob) {
     }));
 }
 
+/// Polls live counters and queued log lines as a JSON C string.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `delete_engine_start` that
+/// has not yet been destroyed. Free non-null results with `transfer_engine_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn delete_engine_poll(job: *mut DeleteJob) -> *mut c_char {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1135,6 +1179,11 @@ pub unsafe extern "C" fn delete_engine_poll(job: *mut DeleteJob) -> *mut c_char 
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Stops and frees a delete job handle.
+///
+/// # Safety
+/// `job` must be null or a unique pointer returned by `delete_engine_start` that
+/// has not already been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn delete_engine_destroy(job: *mut DeleteJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {

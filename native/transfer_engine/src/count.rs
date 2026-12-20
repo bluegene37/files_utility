@@ -418,7 +418,7 @@ impl CountSharedState {
         let total = self.files.fetch_add(1, Ordering::Relaxed) + 1;
         if log_interval == 1 {
             self.push_log(format!("✓ Counted: {file_name}"));
-        } else if log_interval > 0 && total % log_interval == 0 {
+        } else if log_interval > 0 && total.is_multiple_of(log_interval) {
             self.push_log(format!(
                 "✓ Counted {log_interval} files (total: {total}) – latest: {file_name}"
             ));
@@ -918,8 +918,8 @@ fn record_file_mtime<F: FnOnce() -> PathBuf>(
         Err(_) => return,
     };
     let ms = system_time_to_epoch_ms(mtime);
-    let beats_oldest = local_oldest_ms.map_or(true, |v| ms < v);
-    let beats_latest = local_latest_ms.map_or(true, |v| ms > v);
+    let beats_oldest = local_oldest_ms.is_none_or(|v| ms < v);
+    let beats_latest = local_latest_ms.is_none_or(|v| ms > v);
     if !beats_oldest && !beats_latest {
         return;
     }
@@ -1460,6 +1460,11 @@ fn build_count_poll_json(state: &CountSharedState) -> String {
     json
 }
 
+/// Starts an asynchronous native file count job.
+///
+/// # Safety
+/// `cfg` must be null or point to a valid `CountConfigC` whose string pointers
+/// remain readable for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn count_engine_start(cfg: *const CountConfigC) -> *mut CountJob {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1576,6 +1581,11 @@ pub unsafe extern "C" fn count_engine_start(cfg: *const CountConfigC) -> *mut Co
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Requests cancellation of a running count job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `count_engine_start` that
+/// has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn count_engine_stop(job: *mut CountJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1588,6 +1598,11 @@ pub unsafe extern "C" fn count_engine_stop(job: *mut CountJob) {
     }));
 }
 
+/// Polls live counters and queued log lines as a JSON C string.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `count_engine_start` that
+/// has not yet been destroyed. Free non-null results with `transfer_engine_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn count_engine_poll(job: *mut CountJob) -> *mut c_char {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1605,6 +1620,11 @@ pub unsafe extern "C" fn count_engine_poll(job: *mut CountJob) -> *mut c_char {
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Stops and frees a count job handle.
+///
+/// # Safety
+/// `job` must be null or a unique pointer returned by `count_engine_start` that
+/// has not already been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn count_engine_destroy(job: *mut CountJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {

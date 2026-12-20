@@ -120,5 +120,28 @@ void main() {
       expect(matching.isNotEmpty, isTrue);
       expect(matching.any((t) => t.id == 'transfer_files'), isTrue);
     });
+
+    // Gene - Dec, 20, 2026: Verify Store builds hide the self-updater section and direct builds keep it.
+    test('buildTopics switches update section for Microsoft Store builds', () {
+      final storeTroubleshooting = UserManualData.buildTopics(
+        isStoreBuild: true,
+      ).firstWhere((t) => t.id == 'troubleshooting');
+      final storeText = storeTroubleshooting.sections
+          .map((s) => '${s.title} ${s.description}')
+          .join(' ');
+      expect(storeText, contains('Microsoft Store'));
+      expect(storeText, isNot(contains('In-App Update Manager')));
+      expect(storeText, isNot(contains('update check button')));
+
+      final directTroubleshooting = UserManualData.buildTopics(
+        isStoreBuild: false,
+      ).firstWhere((t) => t.id == 'troubleshooting');
+      expect(
+        directTroubleshooting.sections.any(
+          (s) => s.title == 'In-App Update Manager',
+        ),
+        isTrue,
+      );
+    });
   });
 }

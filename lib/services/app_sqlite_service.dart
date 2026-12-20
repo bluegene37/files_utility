@@ -296,6 +296,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -315,15 +316,136 @@ class AppSqliteService {
   String? _openedDirPath;
   String? appDirPath;
 
+  // Gene - Dec, 20, 2026: Allow tests to swap app support and legacy Documents resolvers.
+  @visibleForTesting
+  Future<Directory> Function()? supportDirProvider;
+  @visibleForTesting
+  Future<Directory> Function()? legacyDocumentsDirProvider;
+
+  // Future<String> _getAppDirPath() async {
+  //   if (appDirPath != null) return appDirPath!;
+  //   final docsDir = await getApplicationDocumentsDirectory();
+  //   final appDir = Directory(p.join(docsDir.path, 'FilesUtility'));
+  //   if (!await appDir.exists()) {
+  //     await appDir.create(recursive: true);
+  //   }
+  //   appDirPath = appDir.path;
+  //   return appDirPath!;
+  // }
+  // Gene - Dec, 20, 2026: Move DB, logs, and checkpoints to Application Support so OneDrive Documents sync doesn't lock SQLite.
   Future<String> _getAppDirPath() async {
     if (appDirPath != null) return appDirPath!;
-    final docsDir = await getApplicationDocumentsDirectory();
-    final appDir = Directory(p.join(docsDir.path, 'FilesUtility'));
-    if (!await appDir.exists()) {
-      await appDir.create(recursive: true);
+    final resolveSupport = supportDirProvider ?? getApplicationSupportDirectory;
+    final supportDir = await resolveSupport();
+    if (!await supportDir.exists()) {
+      await supportDir.create(recursive: true);
     }
-    appDirPath = appDir.path;
+
+    final targetDb = File(p.join(supportDir.path, 'files_utility.db'));
+    if (!await targetDb.exists()) {
+      final fallbackPath = await _migrateFromLegacyDocumentsDirIfNeeded(
+        supportDir,
+      );
+      if (fallbackPath != null) {
+        appDirPath = fallbackPath;
+        return appDirPath!;
+      }
+    }
+
+    appDirPath = supportDir.path;
     return appDirPath!;
+  }
+
+  Future<String?> _migrateFromLegacyDocumentsDirIfNeeded(
+    Directory supportDir,
+  ) async {
+    try {
+      final resolveDocs =
+          legacyDocumentsDirProvider ?? getApplicationDocumentsDirectory;
+      final docsDir = await resolveDocs();
+      final legacyDir = Directory(p.join(docsDir.path, 'FilesUtility'));
+      if (!await legacyDir.exists()) return null;
+
+      final hasLegacyDb = await File(
+        p.join(legacyDir.path, 'files_utility.db'),
+      ).exists();
+      final hasLegacyProfiles = await File(
+        p.join(legacyDir.path, 'global_profiles.json'),
+      ).exists();
+      final hasLegacyHistory = await File(
+        p.join(legacyDir.path, 'run_history.db'),
+      ).exists();
+      if (!hasLegacyDb && !hasLegacyProfiles && !hasLegacyHistory) return null;
+
+      // Copy SQLite files first so a copy failure can fall back to the legacy folder safely.
+      if (hasLegacyDb) {
+        for (final name in [
+          'files_utility.db',
+          'files_utility.db-wal',
+          'files_utility.db-shm',
+        ]) {
+          final src = File(p.join(legacyDir.path, name));
+          final dst = File(p.join(supportDir.path, name));
+          if (await src.exists() && !await dst.exists()) {
+            try {
+              await src.copy(dst.path);
+            } catch (_) {
+              if (name == 'files_utility.db') return legacyDir.path;
+            }
+          }
+        }
+      }
+
+      // Copy remaining legacy json files, old history db, logs, and checkpoints.
+      await for (final entity in legacyDir.list(followLinks: false)) {
+        final base = p.basename(entity.path);
+        if (base == 'files_utility.db' ||
+            base == 'files_utility.db-wal' ||
+            base == 'files_utility.db-shm') {
+          continue;
+        }
+        if (entity is File &&
+            (base.endsWith('.json') || base == 'run_history.db')) {
+          final dst = File(p.join(supportDir.path, base));
+          if (!await dst.exists()) {
+            try {
+              await entity.copy(dst.path);
+            } catch (_) {}
+          }
+        } else if (entity is Directory &&
+            (base == 'logs' || base == 'progress')) {
+          await _copyDirectoryNonDestructive(
+            entity,
+            Directory(p.join(supportDir.path, base)),
+          );
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _copyDirectoryNonDestructive(
+    Directory srcDir,
+    Directory dstDir,
+  ) async {
+    if (!await dstDir.exists()) {
+      await dstDir.create(recursive: true);
+    }
+    await for (final entity in srcDir.list(followLinks: false)) {
+      final dstPath = p.join(dstDir.path, p.basename(entity.path));
+      if (entity is File) {
+        final dstFile = File(dstPath);
+        if (!await dstFile.exists()) {
+          try {
+            await entity.copy(dstPath);
+          } catch (_) {}
+        }
+      } else if (entity is Directory) {
+        await _copyDirectoryNonDestructive(entity, Directory(dstPath));
+      }
+    }
   }
 
   Future<AppDatabase> get database {

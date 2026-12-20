@@ -321,7 +321,7 @@ fn spawn_transfer_worker(
                 ) {
                     Ok(MoveOutcome::Moved) => {
                         let moved = state.files_moved.fetch_add(1, Ordering::Relaxed) + 1;
-                        if log_interval > 0 && moved % log_interval == 0 {
+                        if log_interval > 0 && moved.is_multiple_of(log_interval) {
                             state.set_phase_and_dir(PHASE_MOVING, &task.dir_name, None);
                             state.push_log(format!(
                                 "__MOVED__|{moved}|{}|{}",
@@ -335,7 +335,7 @@ fn spawn_transfer_worker(
                             task.src_file.display()
                         ));
                         let moved = state.files_moved.fetch_add(1, Ordering::Relaxed) + 1;
-                        if log_interval > 0 && moved % log_interval == 0 {
+                        if log_interval > 0 && moved.is_multiple_of(log_interval) {
                             state.set_phase_and_dir(PHASE_MOVING, &task.dir_name, None);
                             state.push_log(format!(
                                 "__MOVED__|{moved}|{}|{}",
@@ -483,6 +483,7 @@ fn spawn_transfer_worker(
 //         }
 //     };
 //
+//     // Gene - Dec, 20, 2026: Multi-worker moves re-scan from source_path so queued files at stop are not skipped on resume.
 //     let _ = &config.last_scanned_dir;
 //     let norm_dest = normalize_lexical(&config.dest_path);
 //     let canon_dest = fs::canonicalize(&config.dest_path).ok();
@@ -806,6 +807,8 @@ fn run_transfer(
         }
     };
 
+    // Gene - Dec, 20, 2026: Multi-worker moves re-scan from source_path so queued files at stop are not skipped on resume.
+    // Already-moved files are gone from source, so scanning from root stays safe.
     let _ = &config.last_scanned_dir;
     let norm_dest = normalize_lexical(&config.dest_path);
     let canon_dest = fs::canonicalize(&config.dest_path).ok();
@@ -849,7 +852,7 @@ fn run_transfer(
         }
 
         let dirs_count = state.dirs_scanned.fetch_add(1, Ordering::Relaxed) + 1;
-        let save_dir = if dirs_count % SAVE_PROGRESS_INTERVAL_DIRS == 0 {
+        let save_dir = if dirs_count.is_multiple_of(SAVE_PROGRESS_INTERVAL_DIRS) {
             Some(dir.to_string_lossy().into_owned())
         } else {
             None
@@ -947,8 +950,8 @@ fn run_transfer(
                         if recursive && visited_symlinks.insert(canon_target) {
                             subdirs.push(entry_path);
                         }
-                    } else if target_meta.is_file() {
-                        if !inspect_and_enqueue_file(
+                    } else if target_meta.is_file()
+                        && !inspect_and_enqueue_file(
                             entry_path,
                             entry.file_name(),
                             &dir,
@@ -960,9 +963,9 @@ fn run_transfer(
                             &mut existing_dest,
                             &queue,
                             &state,
-                        ) {
-                            break;
-                        }
+                        )
+                    {
+                        break;
                     }
                 }
             }
@@ -973,7 +976,7 @@ fn run_transfer(
         }
 
         if recursive && !subdirs.is_empty() && !state.is_stopped() {
-            subdirs.sort_unstable_by(|a, b| path_basename(a).cmp(&path_basename(b)));
+            subdirs.sort_unstable_by_key(|a| path_basename(a));
             for sub in subdirs {
                 dirs_to_process.push_back(sub);
             }
@@ -1038,6 +1041,11 @@ fn build_poll_json(state: &SharedState) -> String {
     json
 }
 
+/// Starts an asynchronous native transfer (move) job.
+///
+/// # Safety
+/// `cfg` must be null or point to a valid `TransferConfigC` whose string
+/// pointers remain readable for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_start(cfg: *const TransferConfigC) -> *mut TransferJob {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1121,6 +1129,11 @@ pub unsafe extern "C" fn transfer_engine_start(cfg: *const TransferConfigC) -> *
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Pauses a running transfer job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `transfer_engine_start`
+/// that has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_pause(job: *mut TransferJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1136,6 +1149,11 @@ pub unsafe extern "C" fn transfer_engine_pause(job: *mut TransferJob) {
     }));
 }
 
+/// Resumes a paused transfer job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `transfer_engine_start`
+/// that has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_resume(job: *mut TransferJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1207,6 +1225,11 @@ pub unsafe extern "C" fn transfer_engine_resume(job: *mut TransferJob) {
 //         }
 //     }));
 // }
+/// Requests cancellation of a running transfer job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `transfer_engine_start`
+/// that has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_stop(job: *mut TransferJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1230,6 +1253,11 @@ pub unsafe extern "C" fn transfer_engine_stop(job: *mut TransferJob) {
     }));
 }
 
+/// Polls live counters and queued log lines as a JSON C string.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `transfer_engine_start`
+/// that has not yet been destroyed. Free non-null results with `transfer_engine_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_poll(job: *mut TransferJob) -> *mut c_char {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1247,6 +1275,11 @@ pub unsafe extern "C" fn transfer_engine_poll(job: *mut TransferJob) -> *mut c_c
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Stops and frees a transfer job handle.
+///
+/// # Safety
+/// `job` must be null or a unique pointer returned by `transfer_engine_start`
+/// that has not already been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_destroy(job: *mut TransferJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {

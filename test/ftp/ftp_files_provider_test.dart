@@ -27,6 +27,8 @@ class FakeRemoteServerState {
   final Map<String, Map<String, List<int>>> dirs = {'': {}};
 
   String? connectErrorMessage;
+  // Gene - Dec, 20, 2026: Allow failing only the first N connect() calls to test retry logic.
+  int failConnectAttemptsRemaining = 0;
   int failUploadAttemptsRemaining = 0;
   String? failUploadErrorMessage;
   int wrongReportedSizeAttemptsRemaining = 0;
@@ -65,6 +67,10 @@ class FakeFtpClientAdapter implements FtpClientAdapter {
   @override
   Future<void> connect() async {
     state.connectCount++;
+    if (state.failConnectAttemptsRemaining > 0) {
+      state.failConnectAttemptsRemaining--;
+      throw Exception(state.connectErrorMessage ?? 'Simulated connect blip');
+    }
     if (state.connectErrorMessage != null) {
       throw Exception(state.connectErrorMessage);
     }
@@ -1652,5 +1658,59 @@ void main() {
       expect(provider.filesUploaded, 2);
       expect(server.uploadCalls, ['a_first.txt', 'z_second.txt']);
     });
+
+    // Gene - Dec, 20, 2026: Confirm transient initial connect failures retry and persistSettings=false skips recent dirs.
+    test(
+      'retries transient initial connect failure and finishes upload',
+      () async {
+        await LocalDbService().init('ftp_test_connect_retry');
+        HistoryService().init('ftp_test_connect_retry');
+
+        final src = Directory(p.join(tempSourcesDir.path, 'connect_retry_case'))
+          ..createSync(recursive: true);
+        File(p.join(src.path, 'payload.txt')).writeAsBytesSync([7, 8, 9]);
+
+        final server = FakeRemoteServerState()
+          ..failConnectAttemptsRemaining = 1;
+        final provider = buildProvider(server: server);
+        addTearDown(provider.dispose);
+
+        provider
+          ..setHost('ftp.example.com')
+          ..setSourcePath(src.path)
+          ..setDateMode(FtpDateMode.allFiles)
+          ..setSkipIfExists(false)
+          ..setRetryCount(3)
+          ..setRetryDelaySeconds(0);
+
+        await provider.runNow();
+
+        expect(server.connectCount, greaterThanOrEqualTo(2));
+        expect(provider.errors, 0);
+        expect(provider.filesUploaded, 1);
+        expect(server.uploadCalls, ['payload.txt']);
+      },
+    );
+
+    test(
+      'setSourcePath skips addRecentDirectory when persistSettings is false',
+      () async {
+        await LocalDbService().init('ftp_test_no_persist_recent');
+        final before = List<String>.from(
+          LocalDbService().getRecentDirectories(),
+        );
+        final fakePath = p.join(tempSourcesDir.path, 'ephemeral_no_persist');
+
+        final provider = FtpFilesProvider(persistSettings: false);
+        addTearDown(provider.dispose);
+        provider.setSourcePath(fakePath);
+        provider.setSourcePathAt(0, '${fakePath}_2');
+
+        final after = LocalDbService().getRecentDirectories();
+        expect(after, equals(before));
+        expect(after, isNot(contains(fakePath)));
+        expect(after, isNot(contains('${fakePath}_2')));
+      },
+    );
   });
 }

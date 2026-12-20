@@ -177,6 +177,11 @@ fn build_ftp_scan_json(res: &FtpScanResult) -> String {
     json
 }
 
+/// Starts an asynchronous native directory scan for FTP uploads.
+///
+/// # Safety
+/// `dir_path` and `root_path` must be null or valid NUL-terminated C strings
+/// readable for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn ftp_scan_start(
     dir_path: *const c_char,
@@ -233,6 +238,11 @@ pub unsafe extern "C" fn ftp_scan_start(
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Polls a scan job and returns JSON once completed, or null while running.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `ftp_scan_start` that has
+/// not yet been destroyed. Free non-null results with `transfer_engine_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn ftp_scan_poll(job: *mut FtpScanJob) -> *mut c_char {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -259,6 +269,11 @@ pub unsafe extern "C" fn ftp_scan_poll(job: *mut FtpScanJob) -> *mut c_char {
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Stops and frees an FTP scan job handle.
+///
+/// # Safety
+/// `job` must be null or a unique pointer returned by `ftp_scan_start` that
+/// has not already been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn ftp_scan_destroy(job: *mut FtpScanJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -278,6 +293,11 @@ pub unsafe extern "C" fn ftp_scan_destroy(job: *mut FtpScanJob) {
     }));
 }
 
+/// Returns a file's creation timestamp as epoch milliseconds, or `i64::MIN` on error.
+///
+/// # Safety
+/// `path` must be null or a valid NUL-terminated C string readable for the
+/// duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn native_file_creation_ms(path: *const c_char) -> i64 {
     let res = catch_unwind(AssertUnwindSafe(|| {

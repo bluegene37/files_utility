@@ -75,8 +75,11 @@ void main() {
       provider.setDestPath(dest.path);
       provider.setEnableDateRange(false);
       provider.setEnableAgeFilter(false);
-      provider.setEnableTimeWindow(false);
+      // Gene - Dec, 20, 2026: Enable Run Time with same From/To (unrestricted daily run) so pause completion schedules next run.
+      // provider.setEnableTimeWindow(false);
+      provider.setEnableTimeWindow(true);
       provider.setRunFromTime(const TimeOfDay(hour: 1, minute: 0));
+      provider.setRunToTime(const TimeOfDay(hour: 1, minute: 0));
       provider.setOnCompletionAction('pause');
 
       await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -133,8 +136,11 @@ void main() {
       provider.setDestPath(dest.path);
       provider.setEnableDateRange(false);
       provider.setEnableAgeFilter(false);
-      provider.setEnableTimeWindow(false);
+      // Gene - Dec, 20, 2026: Enable Run Time with same From/To (unrestricted daily run) so pause completion schedules next run.
+      // provider.setEnableTimeWindow(false);
+      provider.setEnableTimeWindow(true);
       provider.setRunFromTime(const TimeOfDay(hour: 1, minute: 0));
+      provider.setRunToTime(const TimeOfDay(hour: 1, minute: 0));
       provider.setOnCompletionAction('pause');
 
       await provider.startProcessing();
@@ -288,6 +294,119 @@ void main() {
         await FileLogger().flushAll();
       });
       await tester.pump(const Duration(seconds: 11));
+    },
+  );
+
+  // Gene - Dec, 20, 2026: Verify unscheduled runs stop cleanly even if onCompletionAction was set to pause,
+  // Copy rejects identical source/dest, and saved progress scanning covers pair index >= 20.
+  test(
+    'TransferFilesProvider stops cleanly when enableTimeWindow is false even if onCompletionAction is pause',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('qa_tx_no_window_');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final source = Directory('${tmp.path}/source')..createSync();
+      final dest = Directory('${tmp.path}/dest')..createSync();
+      File('${source.path}/one.txt').writeAsStringSync('ONE');
+
+      final provider = TransferFilesProvider();
+      addTearDown(() => provider.dispose());
+
+      await provider.clearProgress();
+      provider.setSourcePath(source.path);
+      provider.setDestPath(dest.path);
+      provider.setEnableDateRange(false);
+      provider.setEnableAgeFilter(false);
+      provider.setEnableTimeWindow(false);
+      provider.setOnCompletionAction('pause');
+
+      await provider.startProcessing();
+      await _waitUntil(
+        () =>
+            File('${dest.path}/one.txt').existsSync() && !provider.isProcessing,
+      );
+      expect(provider.isProcessing, isFalse);
+      expect(provider.isPaused, isFalse);
+      expect(provider.currentStatus, isNot(contains('Next run at')));
+    },
+  );
+
+  test(
+    'CopyFilesProvider stops cleanly when enableTimeWindow is false even if onCompletionAction is pause',
+    () async {
+      final tmp = Directory.systemTemp.createTempSync('qa_copy_no_window_');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+
+      final source = Directory('${tmp.path}/source')..createSync();
+      final dest = Directory('${tmp.path}/dest')..createSync();
+      File('${source.path}/one.txt').writeAsStringSync('ONE');
+
+      final provider = CopyFilesProvider(persistSettings: false);
+      addTearDown(() => provider.dispose());
+
+      provider.setSourcePath(source.path);
+      provider.setDestPath(dest.path);
+      provider.setEnableDateRange(false);
+      provider.setEnableAgeFilter(false);
+      provider.setEnableTimeWindow(false);
+      provider.setOnCompletionAction('pause');
+
+      await provider.startProcessing();
+      await _waitUntil(
+        () =>
+            File('${dest.path}/one.txt').existsSync() && !provider.isProcessing,
+      );
+      expect(provider.isProcessing, isFalse);
+      expect(provider.isPaused, isFalse);
+      expect(provider.currentStatus, isNot(contains('Next run at')));
+    },
+  );
+
+  test('CopyFilesProvider rejects identical source and destination', () async {
+    final tmp = Directory.systemTemp.createTempSync('qa_copy_same_dir_');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    final provider = CopyFilesProvider(persistSettings: false);
+    addTearDown(() => provider.dispose());
+    provider.setSourcePath(tmp.path);
+    provider.setDestPath(tmp.path);
+    provider.setEnableDateRange(false);
+    provider.setEnableAgeFilter(false);
+
+    await provider.startProcessing();
+    expect(provider.isProcessing, isFalse);
+    expect(provider.logs.any((l) => l.contains('same folder')), isTrue);
+  });
+
+  test(
+    'CopyFilesProvider detects and clears saved progress for pair index >= 20',
+    () async {
+      final progressDir = Directory('${testAppDir.path}/progress')
+        ..createSync(recursive: true);
+      final profileId = LocalDbService().currentProfileId;
+      final highPairFile = File(
+        '${progressDir.path}/copy_progress_pair25_$profileId.json',
+      )..writeAsStringSync('{}');
+
+      final provider = CopyFilesProvider(persistSettings: false);
+      addTearDown(() => provider.dispose());
+
+      expect(provider.hasSavedProgress, isTrue);
+      await provider.clearProgress();
+      expect(highPairFile.existsSync(), isFalse);
+      expect(provider.hasSavedProgress, isFalse);
     },
   );
 }

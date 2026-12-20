@@ -472,12 +472,13 @@ import 'package:provider/provider.dart';
 
 import '../main.dart';
 import '../models/app_profile.dart';
-import '../providers/copy_files_provider.dart';
-import '../providers/count_files_provider.dart';
-import '../providers/delete_files_provider.dart';
-import '../providers/ftp_files_provider.dart';
+// Gene - Dec, 20, 2026: Comment out unused provider imports after dropping redundant reloadSettings() calls.
+// import '../providers/copy_files_provider.dart';
+// import '../providers/count_files_provider.dart';
+// import '../providers/delete_files_provider.dart';
+// import '../providers/ftp_files_provider.dart';
 import '../providers/history_provider.dart';
-import '../providers/transfer_files_provider.dart';
+// import '../providers/transfer_files_provider.dart';
 import '../services/global_db_service.dart';
 import '../services/history_service.dart';
 import '../services/local_db_service.dart';
@@ -585,11 +586,12 @@ class _ProfileSelectionScreenState extends State<ProfileSelectionScreen> {
 
     if (!mounted) return;
 
-    _tryRead<TransferFilesProvider>(context)?.reloadSettings();
-    _tryRead<CopyFilesProvider>(context)?.reloadSettings();
-    _tryRead<DeleteFilesProvider>(context)?.reloadSettings();
-    _tryRead<CountFilesProvider>(context)?.reloadSettings();
-    _tryRead<FtpFilesProvider>(context)?.reloadSettings();
+    // Gene - Dec, 20, 2026: LocalDbService().init() notifies all 5 providers already, so skip duplicate reloads.
+    // _tryRead<TransferFilesProvider>(context)?.reloadSettings();
+    // _tryRead<CopyFilesProvider>(context)?.reloadSettings();
+    // _tryRead<DeleteFilesProvider>(context)?.reloadSettings();
+    // _tryRead<CountFilesProvider>(context)?.reloadSettings();
+    // _tryRead<FtpFilesProvider>(context)?.reloadSettings();
     _tryRead<HistoryProvider>(context)?.refreshHistory();
 
     Navigator.of(context).pushReplacement(

@@ -364,9 +364,10 @@ fn spawn_copy_worker(
         .spawn(move || {
             while let Some(task) = queue.pop(&state) {
                 if !state.wait_if_paused() {
-                    if let Some(ref cnt) = task.dir_pending {
-                        cnt.fetch_sub(1, Ordering::Release);
-                    }
+                    // Gene - Dec, 20, 2026: Leave dir_pending incremented on stop so aborted dirs stay incomplete.
+                    // if let Some(ref cnt) = task.dir_pending {
+                    //     cnt.fetch_sub(1, Ordering::Release);
+                    // }
                     break;
                 }
 
@@ -381,7 +382,7 @@ fn spawn_copy_worker(
                 ) {
                     Ok(()) => {
                         let copied = state.files_copied.fetch_add(1, Ordering::Relaxed) + 1;
-                        if log_interval > 0 && copied % log_interval == 0 {
+                        if log_interval > 0 && copied.is_multiple_of(log_interval) {
                             state.set_phase(PHASE_COPYING, None, Some(&file_name));
                             state.push_log(format!(
                                 "✓ Copied {log_interval} files (total: {copied}) – latest: {file_name}"
@@ -389,9 +390,10 @@ fn spawn_copy_worker(
                         }
                     }
                     Err(err) if err == "__STOPPED__" => {
-                        if let Some(ref cnt) = task.dir_pending {
-                            cnt.fetch_sub(1, Ordering::Release);
-                        }
+                        // Gene - Dec, 20, 2026: Keep aborted file counted against dir_pending for safe resume.
+                        // if let Some(ref cnt) = task.dir_pending {
+                        //     cnt.fetch_sub(1, Ordering::Release);
+                        // }
                         break;
                     }
                     Err(err) => {
@@ -953,20 +955,53 @@ fn read_dest_sizes(dest_dir: &Path) -> HashMap<FilenameKey, u64> {
     map
 }
 
+// fn drain_completed_trackers(
+//     pending_trackers: &mut Vec<(String, Arc<AtomicUsize>)>,
+//     completed_dirs: &mut HashSet<String>,
+//     last_processed_files: &mut HashMap<String, String>,
+// ) {
+//     pending_trackers.retain(|(rel, cnt)| {
+//         if cnt.load(Ordering::Acquire) == 0 {
+//             completed_dirs.insert(rel.clone());
+//             last_processed_files.remove(rel);
+//             false
+//         } else {
+//             true
+//         }
+//     });
+// }
+// Gene - Dec, 20, 2026: Track child directories inside each parent's counter so roots and parents only complete after all descendants finish.
+struct DirTracker {
+    rel_path: String,
+    pending: Arc<AtomicUsize>,
+    parent: Option<Arc<AtomicUsize>>,
+}
+
 fn drain_completed_trackers(
-    pending_trackers: &mut Vec<(String, Arc<AtomicUsize>)>,
+    pending_trackers: &mut Vec<DirTracker>,
     completed_dirs: &mut HashSet<String>,
     last_processed_files: &mut HashMap<String, String>,
 ) {
-    pending_trackers.retain(|(rel, cnt)| {
-        if cnt.load(Ordering::Acquire) == 0 {
-            completed_dirs.insert(rel.clone());
-            last_processed_files.remove(rel);
-            false
-        } else {
-            true
+    loop {
+        let mut progressed = false;
+        let mut remaining = Vec::with_capacity(pending_trackers.len());
+        for tracker in pending_trackers.drain(..) {
+            if tracker.pending.load(Ordering::Acquire) == 0 {
+                completed_dirs.insert(tracker.rel_path.clone());
+                last_processed_files.remove(&tracker.rel_path);
+                if let Some(parent) = tracker.parent {
+                    parent.fetch_sub(1, Ordering::AcqRel);
+                }
+                progressed = true;
+            } else {
+                remaining.push(tracker);
+            }
         }
-    });
+        *pending_trackers = remaining;
+        if !progressed {
+            break;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1030,7 +1065,7 @@ fn inspect_and_enqueue_copy_file(
     let sizes_map = dest_sizes.get_or_insert_with(|| read_dest_sizes(dest_dir));
     if sizes_map.get(&filename_key(&name_os)) == Some(&src_size) {
         let already = state.files_already_exist.fetch_add(1, Ordering::Relaxed) + 1;
-        if config.log_interval > 0 && already % config.log_interval == 0 {
+        if config.log_interval > 0 && already.is_multiple_of(config.log_interval) {
             state.set_phase(PHASE_CHECKING, Some(dir_name), None);
             state.push_log(format!(
                 "⏭ {already} files already exist at destination (skipping)"
@@ -1144,25 +1179,35 @@ fn run_copy_coordinator(
     let mut created_dirs: HashSet<PathBuf> = HashSet::new();
     let mut completed_dirs = config.completed_dirs.clone();
     let mut last_processed_files = config.last_processed_files.clone();
-    let mut pending_trackers: Vec<(String, Arc<AtomicUsize>)> = Vec::new();
+    // Gene - Dec, 20, 2026: Store parent pending counters with each stacked dir so subtree completion bubbles up bottom-up.
+    // let mut pending_trackers: Vec<(String, Arc<AtomicUsize>)> = Vec::new();
+    let mut pending_trackers: Vec<DirTracker> = Vec::new();
     let mut last_save = Instant::now();
 
-    let mut dirs_stack: Vec<PathBuf> = Vec::new();
-    dirs_stack.push(config.source_path.clone());
+    // let mut dirs_stack: Vec<PathBuf> = Vec::new();
+    // dirs_stack.push(config.source_path.clone());
+    let mut dirs_stack: Vec<(PathBuf, Option<Arc<AtomicUsize>>)> = Vec::new();
+    dirs_stack.push((config.source_path.clone(), None));
 
-    while let Some(dir) = dirs_stack.pop() {
+    while let Some((dir, parent_pending)) = dirs_stack.pop() {
         if state.is_stopped() || !state.wait_if_paused() {
             break;
         }
 
         let dir_name = path_basename(&dir);
         if lexical_equal_or_within(&norm_dest, &dir) {
+            if let Some(ref p) = parent_pending {
+                p.fetch_sub(1, Ordering::AcqRel);
+            }
             state.push_log(format!("ℹ Skipping destination folder: {dir_name}"));
             continue;
         }
 
         let rel_path = relative_dir_string(&dir, &config.source_path);
         if completed_dirs.contains(&rel_path) {
+            if let Some(ref p) = parent_pending {
+                p.fetch_sub(1, Ordering::AcqRel);
+            }
             state.dirs_skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         }
@@ -1172,6 +1217,9 @@ fn run_copy_coordinator(
         let entries = match fs::read_dir(&dir) {
             Ok(iter) => iter,
             Err(e) => {
+                if let Some(ref p) = parent_pending {
+                    p.fetch_sub(1, Ordering::AcqRel);
+                }
                 state.errors.fetch_add(1, Ordering::Relaxed);
                 state.push_error_log(format!("✗ Cannot access: {} ({e})", dir.display()));
                 continue;
@@ -1393,15 +1441,36 @@ fn run_copy_coordinator(
             }
         }
 
+        // if dir_completed_scan && !state.is_stopped() {
+        //     if let Some(cnt) = dir_pending {
+        //         pending_trackers.push((rel_path.clone(), cnt));
+        //     }
+        // }
+        //
+        // subdirs.sort_unstable_by(|a, b| path_basename(a).cmp(&path_basename(b)));
+        // for sub in subdirs.into_iter().rev() {
+        //     dirs_stack.push(sub);
+        // }
+        // Gene - Dec, 20, 2026: Count child dirs on the parent tracker before stacking them so parents cannot finish early.
         if dir_completed_scan && !state.is_stopped() {
-            if let Some(cnt) = dir_pending {
-                pending_trackers.push((rel_path.clone(), cnt));
+            subdirs.sort_unstable_by_key(|a| path_basename(a));
+            if let Some(ref cnt) = dir_pending {
+                if !subdirs.is_empty() {
+                    cnt.fetch_add(subdirs.len(), Ordering::AcqRel);
+                }
+                pending_trackers.push(DirTracker {
+                    rel_path: rel_path.clone(),
+                    pending: Arc::clone(cnt),
+                    parent: parent_pending,
+                });
+                for sub in subdirs.into_iter().rev() {
+                    dirs_stack.push((sub, Some(Arc::clone(cnt))));
+                }
+            } else {
+                for sub in subdirs.into_iter().rev() {
+                    dirs_stack.push((sub, None));
+                }
             }
-        }
-
-        subdirs.sort_unstable_by(|a, b| path_basename(a).cmp(&path_basename(b)));
-        for sub in subdirs.into_iter().rev() {
-            dirs_stack.push(sub);
         }
 
         if let Some(ref progress_path) = config.progress_file_path {
@@ -1520,6 +1589,11 @@ fn build_copy_poll_json(state: &CopySharedState) -> String {
     json
 }
 
+/// Starts an asynchronous native copy job.
+///
+/// # Safety
+/// `cfg` must be null or point to a valid `CopyConfigC` whose string pointers
+/// remain readable for the duration of this call.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_start(cfg: *const CopyConfigC) -> *mut CopyJob {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1705,6 +1779,11 @@ pub unsafe extern "C" fn copy_engine_start(cfg: *const CopyConfigC) -> *mut Copy
 //         }
 //     }));
 // }
+/// Pauses a running copy job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `copy_engine_start` that
+/// has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_pause(job: *mut CopyJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1721,6 +1800,11 @@ pub unsafe extern "C" fn copy_engine_pause(job: *mut CopyJob) {
     }));
 }
 
+/// Resumes a paused copy job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `copy_engine_start` that
+/// has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_resume(job: *mut CopyJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1740,6 +1824,11 @@ pub unsafe extern "C" fn copy_engine_resume(job: *mut CopyJob) {
     }));
 }
 
+/// Requests cancellation of a running copy job.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `copy_engine_start` that
+/// has not yet been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_stop(job: *mut CopyJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -1762,6 +1851,11 @@ pub unsafe extern "C" fn copy_engine_stop(job: *mut CopyJob) {
     }));
 }
 
+/// Polls live counters and queued log lines as a JSON C string.
+///
+/// # Safety
+/// `job` must be null or a valid pointer returned by `copy_engine_start` that
+/// has not yet been destroyed. Free non-null results with `transfer_engine_free_string`.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_poll(job: *mut CopyJob) -> *mut c_char {
     let res = catch_unwind(AssertUnwindSafe(|| {
@@ -1779,6 +1873,11 @@ pub unsafe extern "C" fn copy_engine_poll(job: *mut CopyJob) -> *mut c_char {
     res.unwrap_or(std::ptr::null_mut())
 }
 
+/// Stops and frees a copy job handle.
+///
+/// # Safety
+/// `job` must be null or a unique pointer returned by `copy_engine_start` that
+/// has not already been destroyed.
 #[no_mangle]
 pub unsafe extern "C" fn copy_engine_destroy(job: *mut CopyJob) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -2087,14 +2186,10 @@ mod tests {
         assert!(diff <= Duration::from_secs(1));
 
         // Restore write permission so remove_dir_all succeeds cleanly.
-        let mut reset_perms = fs::metadata(&src_file).unwrap().permissions();
-        reset_perms.set_readonly(false);
-        let _ = fs::set_permissions(&src_file, reset_perms);
+        crate::common::clear_readonly_if_needed(&src_file);
         let dst_file = dst.join("readonly.txt");
-        if let Ok(m) = fs::metadata(&dst_file) {
-            let mut dp = m.permissions();
-            dp.set_readonly(false);
-            let _ = fs::set_permissions(&dst_file, dp);
+        if dst_file.exists() {
+            crate::common::clear_readonly_if_needed(&dst_file);
         }
         let _ = fs::remove_dir_all(&root);
     }
@@ -2136,6 +2231,142 @@ mod tests {
         assert!(saved.contains("\"completedDirs\":[\"done_sub\"]"));
         assert!(saved.contains("\"filesCopied\":2"));
         assert!(!root.join("progress.json.tmp").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    // Gene - Dec, 20, 2026: Confirm root with zero direct files never marks "." completed while child subdirs remain.
+    #[test]
+    fn root_with_only_subdirs_is_not_marked_completed_until_all_children_finish() {
+        let mut completed = HashSet::new();
+        let mut last_proc = HashMap::new();
+
+        let root_pending = Arc::new(AtomicUsize::new(3));
+        let sub_a_pending = Arc::new(AtomicUsize::new(0));
+        let sub_b_pending = Arc::new(AtomicUsize::new(1));
+        let sub_c_pending = Arc::new(AtomicUsize::new(1));
+
+        let mut trackers = vec![
+            DirTracker {
+                rel_path: ".".to_string(),
+                pending: Arc::clone(&root_pending),
+                parent: None,
+            },
+            DirTracker {
+                rel_path: "sub_a".to_string(),
+                pending: Arc::clone(&sub_a_pending),
+                parent: Some(Arc::clone(&root_pending)),
+            },
+            DirTracker {
+                rel_path: "sub_b".to_string(),
+                pending: Arc::clone(&sub_b_pending),
+                parent: Some(Arc::clone(&root_pending)),
+            },
+            DirTracker {
+                rel_path: "sub_c".to_string(),
+                pending: Arc::clone(&sub_c_pending),
+                parent: Some(Arc::clone(&root_pending)),
+            },
+        ];
+
+        drain_completed_trackers(&mut trackers, &mut completed, &mut last_proc);
+        assert!(completed.contains("sub_a"));
+        assert!(!completed.contains("."));
+        assert!(!completed.contains("sub_b"));
+        assert!(!completed.contains("sub_c"));
+        assert_eq!(root_pending.load(Ordering::Acquire), 2);
+
+        sub_b_pending.fetch_sub(1, Ordering::AcqRel);
+        drain_completed_trackers(&mut trackers, &mut completed, &mut last_proc);
+        assert!(completed.contains("sub_b"));
+        assert!(!completed.contains("."));
+        assert_eq!(root_pending.load(Ordering::Acquire), 1);
+
+        sub_c_pending.fetch_sub(1, Ordering::AcqRel);
+        drain_completed_trackers(&mut trackers, &mut completed, &mut last_proc);
+        assert!(completed.contains("sub_c"));
+        assert!(completed.contains("."));
+        assert!(trackers.is_empty());
+    }
+
+    #[test]
+    fn stop_and_resume_with_empty_root_copies_all_nested_subdirectories() {
+        let root = make_temp_dir("rust_copy_resume_nested");
+        let src = root.join("source");
+        let dst = root.join("dest");
+        let progress_path = root.join("progress.json");
+        fs::create_dir_all(src.join("sub_a")).unwrap();
+        fs::create_dir_all(src.join("sub_b").join("nested")).unwrap();
+        fs::create_dir_all(src.join("sub_c")).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+
+        fs::write(src.join("sub_a").join("a1.txt"), "A1").unwrap();
+        fs::write(src.join("sub_b").join("nested").join("b1.txt"), "B1").unwrap();
+        fs::write(src.join("sub_c").join("c1.txt"), "C1").unwrap();
+
+        // First run completes sub_a only and stops with sub_b/sub_c still pending.
+        let cfg1 = CopyConfig {
+            source_path: src.clone(),
+            dest_path: dst.clone(),
+            progress_file_path: Some(progress_path.clone()),
+            completed_dirs: HashSet::new(),
+            last_processed_files: HashMap::new(),
+            enable_age_filter: false,
+            age_threshold_epoch_ms: 0,
+            enable_date_range: false,
+            from_inclusive_epoch_ms: 0,
+            to_exclusive_epoch_ms: 0,
+            initial_copied: 0,
+            initial_skipped: 0,
+            initial_already_exist: 0,
+            initial_errors: 0,
+            initial_inspected: 0,
+            log_interval: 100,
+        };
+        let state1 = Arc::new(CopySharedState::new(&cfg1));
+        state1.stop_requested.store(true, Ordering::Release);
+        let queue1 = Arc::new(CopyQueue::new());
+        run_copy_coordinator(cfg1, Arc::clone(&state1), queue1);
+        assert!(progress_path.exists());
+        let saved_stopped = fs::read_to_string(&progress_path).unwrap();
+        assert!(
+            !saved_stopped.contains("\".\""),
+            "root '.' must not be marked completed on stop: {saved_stopped}"
+        );
+
+        // Simulate partial progress where sub_a finished before stop, then resume.
+        let mut partial_completed = HashSet::new();
+        partial_completed.insert("sub_a".to_string());
+        fs::create_dir_all(dst.join("sub_a")).unwrap();
+        fs::write(dst.join("sub_a").join("a1.txt"), "A1").unwrap();
+
+        let cfg2 = CopyConfig {
+            source_path: src.clone(),
+            dest_path: dst.clone(),
+            progress_file_path: Some(progress_path.clone()),
+            completed_dirs: partial_completed,
+            last_processed_files: HashMap::new(),
+            enable_age_filter: false,
+            age_threshold_epoch_ms: 0,
+            enable_date_range: false,
+            from_inclusive_epoch_ms: 0,
+            to_exclusive_epoch_ms: 0,
+            initial_copied: 1,
+            initial_skipped: 0,
+            initial_already_exist: 0,
+            initial_errors: 0,
+            initial_inspected: 1,
+            log_interval: 100,
+        };
+        let state2 = Arc::new(CopySharedState::new(&cfg2));
+        let queue2 = Arc::new(CopyQueue::new());
+        run_copy_coordinator(cfg2, Arc::clone(&state2), queue2);
+
+        assert_eq!(state2.dirs_skipped.load(Ordering::Relaxed), 1);
+        assert!(dst.join("sub_a").join("a1.txt").exists());
+        assert!(dst.join("sub_b").join("nested").join("b1.txt").exists());
+        assert!(dst.join("sub_c").join("c1.txt").exists());
+        assert!(!progress_path.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

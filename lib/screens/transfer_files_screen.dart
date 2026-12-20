@@ -1276,12 +1276,29 @@ class TransferFilesScreen extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 12),
+                            // Gene - Dec, 20, 2026: Disable completion mode when Run Time is off so it matches provider behavior.
+                            // ToggleButtons(
+                            //   isSelected: [
+                            //     provider.onCompletionAction == 'pause',
+                            //     provider.onCompletionAction == 'stop',
+                            //   ],
+                            //   onPressed: provider.isProcessing
+                            //       ? null
+                            //       : (index) {
+                            //           provider.setOnCompletionAction(
+                            //             index == 0 ? 'pause' : 'stop',
+                            //           );
+                            //         },
                             ToggleButtons(
                               isSelected: [
-                                provider.onCompletionAction == 'pause',
-                                provider.onCompletionAction == 'stop',
+                                provider.enableTimeWindow &&
+                                    provider.onCompletionAction == 'pause',
+                                !provider.enableTimeWindow ||
+                                    provider.onCompletionAction == 'stop',
                               ],
-                              onPressed: provider.isProcessing
+                              onPressed:
+                                  (provider.isProcessing ||
+                                      !provider.enableTimeWindow)
                                   ? null
                                   : (index) {
                                       provider.setOnCompletionAction(
@@ -1327,7 +1344,9 @@ class TransferFilesScreen extends StatelessWidget {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                provider.onCompletionAction == 'pause'
+                                !provider.enableTimeWindow
+                                    ? 'Stops automatically when Run Time is off'
+                                    : provider.onCompletionAction == 'pause'
                                     ? 'Will re-run at the next start time'
                                     : 'Will stop after completion',
                                 style: TextStyle(

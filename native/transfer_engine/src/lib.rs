@@ -31,6 +31,11 @@ pub use transfer::{
     transfer_engine_start, transfer_engine_stop, TransferConfigC, TransferJob,
 };
 
+/// Frees a C string previously returned by this library.
+///
+/// # Safety
+/// `ptr` must be null or a pointer returned by a `*_poll` function in this
+/// library that has not already been freed.
 #[no_mangle]
 pub unsafe extern "C" fn transfer_engine_free_string(ptr: *mut c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {

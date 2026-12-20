@@ -143,8 +143,10 @@ jobs:
           try {
             $entries = $zip.Entries | ForEach-Object { $_.FullName.ToLowerInvariant() }
             # Gene - Nov, 25, 2026: Also verify bundled native Rust transfer_engine.dll inside the Store MSIX.
+            # Gene - Dec, 20, 2026: Check sqlite3.dll and VC++ runtime DLLs too so missing runtime libs fail CI.
             # foreach ($req in @("files_utility.exe", "flutter_windows.dll", "appxmanifest.xml")) {
-            foreach ($req in @("files_utility.exe", "flutter_windows.dll", "transfer_engine.dll", "appxmanifest.xml")) {
+            # foreach ($req in @("files_utility.exe", "flutter_windows.dll", "transfer_engine.dll", "appxmanifest.xml")) {
+            foreach ($req in @("files_utility.exe", "flutter_windows.dll", "transfer_engine.dll", "sqlite3.dll", "vcruntime140.dll", "msvcp140.dll", "appxmanifest.xml")) {
               if (-not ($entries -contains $req)) {
                 throw "Store MSIX $($msix.Name) is missing required entry: $req"
               }

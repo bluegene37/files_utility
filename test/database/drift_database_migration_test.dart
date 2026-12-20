@@ -398,5 +398,60 @@ void main() {
       expect(profile.isPinned, isTrue);
       expect(profile.lastUsedAt, isNotNull);
     });
+
+    // Gene - Dec, 20, 2026: Verify legacy Documents/FilesUtility DB migrates into Application Support on first open.
+    test(
+      'AppSqliteService migrates legacy Documents/FilesUtility DB into support dir',
+      () async {
+        final isolatedRoot = Directory.systemTemp.createTempSync(
+          'files_utility_support_mig_',
+        );
+        addTearDown(() {
+          try {
+            isolatedRoot.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+
+        final docsDir = Directory(p.join(isolatedRoot.path, 'Docs'))
+          ..createSync(recursive: true);
+        final legacyAppDir = Directory(p.join(docsDir.path, 'FilesUtility'))
+          ..createSync(recursive: true);
+        final supportDir = Directory(p.join(isolatedRoot.path, 'Support'))
+          ..createSync(recursive: true);
+
+        final legacyDbFile = File(
+          p.join(legacyAppDir.path, 'files_utility.db'),
+        );
+        final legacyDb = AppDatabase.fromFile(legacyDbFile);
+        await legacyDb.upsertProfileRow(
+          ProfilesCompanion.insert(id: 'legacy_1', name: 'Migrated Profile'),
+        );
+        await legacyDb.close();
+
+        final prevAppDir = AppSqliteService().appDirPath;
+        final prevSupport = AppSqliteService().supportDirProvider;
+        final prevDocs = AppSqliteService().legacyDocumentsDirProvider;
+        addTearDown(() async {
+          await AppSqliteService().close();
+          AppSqliteService().appDirPath = prevAppDir;
+          AppSqliteService().supportDirProvider = prevSupport;
+          AppSqliteService().legacyDocumentsDirProvider = prevDocs;
+        });
+
+        await AppSqliteService().close();
+        AppSqliteService().appDirPath = null;
+        AppSqliteService().supportDirProvider = () async => supportDir;
+        AppSqliteService().legacyDocumentsDirProvider = () async => docsDir;
+
+        final migratedDb = await AppSqliteService().database;
+        final row = await migratedDb.fetchProfileById('legacy_1');
+        expect(AppSqliteService().appDirPath, supportDir.path);
+        expect(
+          File(p.join(supportDir.path, 'files_utility.db')).existsSync(),
+          isTrue,
+        );
+        expect(row?.name, 'Migrated Profile');
+      },
+    );
   });
 }

@@ -228,13 +228,19 @@ class WindowsPdhServerActivitySampler implements ServerActivitySampler {
       if (_warmupDelay > Duration.zero) {
         await Future<void>.delayed(_warmupDelay);
       }
+      // if (_disposed || _generation != gen || _queryHandle == null) {
+      //   return const ServerActivitySample(
+      //     supported: true,
+      //     available: true,
+      //     incomingBytesPerSec: 0,
+      //     incomingRequestsPerSec: 0,
+      //     sourceLabel: '',
+      //   );
+      // }
+      // Gene - Dec, 20, 2026: Report unavailable if reset/disposed during warmup instead of a fake 0 B/s idle reading.
       if (_disposed || _generation != gen || _queryHandle == null) {
-        return const ServerActivitySample(
-          supported: true,
-          available: true,
-          incomingBytesPerSec: 0,
-          incomingRequestsPerSec: 0,
-          sourceLabel: '',
+        return const ServerActivitySample.unavailable(
+          'PDH sampler reset during warmup.',
         );
       }
       _hasBaseline = true;

@@ -304,7 +304,9 @@ class CopyFilesProvider with ChangeNotifier {
 
   // Completion behavior: 'pause' = wait and re-run at next start time,
   // 'stop' = fully stop when done.
-  String onCompletionAction = 'pause'; // 'pause' or 'stop'
+  // Gene - Dec, 20, 2026: Default to stop so first-time runs without a schedule unlock the UI when done.
+  // String onCompletionAction = 'pause'; // 'pause' or 'stop'
+  String onCompletionAction = 'stop'; // 'pause' or 'stop'
 
   // Gene - Dec, 3, 2026: Server idle gate settings and state to wait on incoming traffic.
   bool pauseOnServerActivity = false;
@@ -372,6 +374,16 @@ class CopyFilesProvider with ChangeNotifier {
   // }
   final DateTime Function() _nowProvider;
   bool _isDisposed = false;
+  // Gene - Dec, 20, 2026: Let stopped copy jobs finish writing progress.json before disposing their handles.
+  Future<void>? _pendingStopDrain;
+  final List<RustCopyJob> _drainingJobs = [];
+
+  Future<void> flushStoppedJobs() async {
+    final pending = _pendingStopDrain;
+    if (pending != null) {
+      await pending;
+    }
+  }
 
   // Gene - Dec, 3, 2026: Accept optional ServerActivitySampler for deterministic testing.
   // CopyFilesProvider({
@@ -448,6 +460,11 @@ class CopyFilesProvider with ChangeNotifier {
       worker.job.dispose();
     }
     _activeWorkers.clear();
+    // Gene - Dec, 20, 2026: Dispose any jobs still draining from an earlier stop().
+    for (final job in List<RustCopyJob>.from(_drainingJobs)) {
+      _drainingJobs.remove(job);
+      job.dispose();
+    }
     _serverIdleGate.dispose();
     super.dispose();
   }
@@ -537,7 +554,9 @@ class CopyFilesProvider with ChangeNotifier {
       runDays[day] = db.getBool('copy_runDay_$day') ?? false;
     }
 
-    onCompletionAction = db.getString('copy_onCompletionAction') ?? 'pause';
+    // Gene - Dec, 20, 2026: Default saved unset completion action to stop.
+    // onCompletionAction = db.getString('copy_onCompletionAction') ?? 'pause';
+    onCompletionAction = db.getString('copy_onCompletionAction') ?? 'stop';
 
     // Gene - Dec, 3, 2026: Load server idle gate settings for Copy.
     pauseOnServerActivity = db.getBool('copy_pauseOnServerActivity') ?? false;
@@ -1246,18 +1265,44 @@ class CopyFilesProvider with ChangeNotifier {
   @visibleForTesting
   Future<void> evaluateScheduleForTest() => _evaluateSchedule();
 
-  /// Checks if there is any saved progress.
-  bool get hasSavedProgress {
-    for (int i = 0; i < 20; i++) {
-      if (File(_progressFilePath(i)).existsSync()) return true;
-    }
-    return false;
+  // /// Checks if there is any saved progress.
+  // bool get hasSavedProgress {
+  //   for (int i = 0; i < 20; i++) {
+  //     if (File(_progressFilePath(i)).existsSync()) return true;
+  //   }
+  //   return false;
+  // }
+  //
+  // /// Clears all saved resume progress. Call this to force a full re-scan.
+  // Future<void> clearProgress() async {
+  //   for (int i = 0; i < 20; i++) {
+  //     _deleteProgressFile(_progressFilePath(i));
+  //   }
+  //   _addLog('✓ Resume progress cleared. Next run will scan from scratch.');
+  //   notifyListeners();
+  // }
+  // Gene - Dec, 20, 2026: Scan progress dir for the active profile so pair indices >= 20 are included too.
+  List<File> _savedProgressFiles() {
+    final dir = Directory(_progressDir);
+    if (!dir.existsSync()) return const [];
+    final profileId = LocalDbService().currentProfileId;
+    final pattern = RegExp(
+      '^copy_progress_pair\\d+_${RegExp.escape(profileId)}\\.json\$',
+    );
+    return dir
+        .listSync(followLinks: false)
+        .whereType<File>()
+        .where((f) => pattern.hasMatch(p.basename(f.path)))
+        .toList();
   }
+
+  /// Checks if there is any saved progress.
+  bool get hasSavedProgress => _savedProgressFiles().isNotEmpty;
 
   /// Clears all saved resume progress. Call this to force a full re-scan.
   Future<void> clearProgress() async {
-    for (int i = 0; i < 20; i++) {
-      _deleteProgressFile(_progressFilePath(i));
+    for (final file in _savedProgressFiles()) {
+      _deleteProgressFile(file.path);
     }
     _addLog('✓ Resume progress cleared. Next run will scan from scratch.');
     notifyListeners();
@@ -1554,18 +1599,74 @@ class CopyFilesProvider with ChangeNotifier {
 
   /// Stops and disposes all active Rust workers without
   /// touching the outer processing state (isProcessing, scheduleTimer, etc.).
+  // void _killAllWorkers() {
+  //   for (final w in _activeWorkers) {
+  //     // Gene - Nov, 25, 2026: Stop and dispose native RustCopyJob cleanly.
+  //     // w.isolate.kill(priority: Isolate.immediate);
+  //     // w.subscription.cancel();
+  //     // w.receivePort.close();
+  //     w.pollTimer?.cancel();
+  //     w.pollTimer = null;
+  //     w.job.stop();
+  //     w.job.dispose();
+  //   }
+  //   _activeWorkers.clear();
+  // }
+  // Gene - Dec, 20, 2026: Stop workers immediately and wait briefly in the background for progress.json flush before disposing.
   void _killAllWorkers() {
+    final stopped = <RustCopyJob>[];
     for (final w in _activeWorkers) {
-      // Gene - Nov, 25, 2026: Stop and dispose native RustCopyJob cleanly.
-      // w.isolate.kill(priority: Isolate.immediate);
-      // w.subscription.cancel();
-      // w.receivePort.close();
       w.pollTimer?.cancel();
       w.pollTimer = null;
       w.job.stop();
-      w.job.dispose();
+      stopped.add(w.job);
     }
     _activeWorkers.clear();
+    if (stopped.isNotEmpty) {
+      _drainingJobs.addAll(stopped);
+      final previous = _pendingStopDrain;
+      _pendingStopDrain = _drainStoppedJobs(stopped, previous: previous);
+    }
+  }
+
+  Future<void> _drainStoppedJobs(
+    List<RustCopyJob> jobs, {
+    Future<void>? previous,
+  }) async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {}
+    }
+    final deadline = DateTime.now().add(const Duration(milliseconds: 1500));
+    final pending = List<RustCopyJob>.from(jobs);
+    while (pending.isNotEmpty &&
+        !_isDisposed &&
+        DateTime.now().isBefore(deadline)) {
+      pending.removeWhere((job) {
+        if (!_drainingJobs.contains(job)) return true;
+        try {
+          if (job.poll().isDone) {
+            _drainingJobs.remove(job);
+            job.dispose();
+            return true;
+          }
+          return false;
+        } catch (_) {
+          _drainingJobs.remove(job);
+          job.dispose();
+          return true;
+        }
+      });
+      if (pending.isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+    }
+    for (final job in pending) {
+      if (_drainingJobs.remove(job)) {
+        job.dispose();
+      }
+    }
   }
 
   /// Schedules the next automatic run at the configured `runFromTime`.
@@ -2146,6 +2247,13 @@ class CopyFilesProvider with ChangeNotifier {
     // Re-entrancy protection
     if (isProcessing) return;
 
+    // Gene - Dec, 20, 2026: Wait for any stopped copy worker to flush progress.json before starting again.
+    // Skip awaiting when nothing is draining so startProcessing() sets isProcessing synchronously.
+    if (_pendingStopDrain != null) {
+      await flushStoppedJobs();
+      if (_isDisposed || isProcessing) return;
+    }
+
     // Auto-update quick date filters to the current day before starting
     _applyQuickDateFilter();
 
@@ -2180,6 +2288,19 @@ class CopyFilesProvider with ChangeNotifier {
     if (_pairsToProcess.isEmpty) {
       _addLog('✗ Error: No valid directory pairs configured.');
       return;
+    }
+
+    // Gene - Dec, 20, 2026: Reject pairs where source and destination are the same folder.
+    for (final pair in _pairsToProcess) {
+      final src = p.normalize(pair['source'] as String);
+      final dst = p.normalize(pair['dest'] as String);
+      if (p.equals(src, dst)) {
+        final msg = 'Source and Destination are the same folder: $src';
+        _addLog('✗ Error: $msg');
+        await _fileLogger.error('Copy', msg);
+        notifyListeners();
+        return;
+      }
     }
 
     // Build sorted run order groups
@@ -2800,7 +2921,9 @@ class CopyFilesProvider with ChangeNotifier {
 
           if (!isProcessing) return;
 
-          if (onCompletionAction == 'pause') {
+          // Gene - Dec, 20, 2026: Only schedule a next run when Run Time is enabled so unscheduled runs stop cleanly.
+          // if (onCompletionAction == 'pause') {
+          if (enableTimeWindow && onCompletionAction == 'pause') {
             _scheduleTimer?.cancel();
             _scheduleTimer = null;
             _scheduleNextRun();
@@ -2833,8 +2956,46 @@ class CopyFilesProvider with ChangeNotifier {
       worker.job.dispose();
       _activeWorkers.remove(worker);
       if (_activeWorkers.isEmpty) {
+        // Gene - Dec, 20, 2026: Clean up timers, idle gate state, log, and history when the last worker fails in poll.
         isProcessing = false;
+        isPaused = false;
+        isPausedForServerActivity = false;
+        _pausedOutsideTimeWindow = false;
+        _serverIdleGate.reset();
+        _scheduleTimer?.cancel();
+        _scheduleTimer = null;
+        _completionRescheduleTimer?.cancel();
+        _completionRescheduleTimer = null;
         currentStatus = 'Idle';
+        final runId = _fileLogger.getRunId('Copy') ?? 'UNKNOWN';
+        final start = _fileLogger.getStartTime('Copy') ?? DateTime.now();
+        unawaited(
+          _fileLogger.logRunEnd(
+            operation: 'Copy',
+            filesProcessed: filesCopied,
+            errors: errors + 1,
+            wasStopped: false,
+          ),
+        );
+        try {
+          unawaited(
+            HistoryService().saveRecord(
+              RunRecord(
+                id: runId,
+                operation: 'Copy',
+                startTime: start,
+                endTime: DateTime.now(),
+                filesProcessed: filesCopied,
+                errors: errors + 1,
+                status: 'Error',
+                configSummary:
+                    'Source: ${sourcePath ?? "Multiple"}, Dest: ${destPath ?? "Multiple"} (Pairs: ${_pairsToProcess.length}, Exist: $filesAlreadyExist, Skipped: $filesSkipped)',
+                sourcePath: sourcePath,
+                destPath: destPath,
+              ),
+            ),
+          );
+        } catch (_) {}
       }
       notifyListeners();
     } finally {
