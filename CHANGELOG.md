@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<!-- Gene - Dec, 20, 2026: add v1.2.8 changelog entry -->
+## [1.2.8] - 2026-12-20
+
+### Fixed
+- **Copy resume skipped remaining subfolders**: Root and parent folders now wait until every nested subfolder finishes before being marked complete, and aborted files stay pending for the next resume.
+- **Unscheduled runs locked the UI**: Transfer and Copy now default `When Complete` to `Stop`, disable the toggle when `Run Time` is off, and only arm the next daily run when `Run Time` is turned on.
+- **Windows path case check and Copy validation**: Nested destination skipping now compares paths case-insensitively on Windows, and Copy rejects identical source and destination folders before starting.
+- **Read-only files on Windows**: Copy overwrite, cross-volume move cleanup, and Delete now clear the read-only attribute and retry once when removal or replacement hits access denied.
+- **Deep Windows and NAS paths**: Enabled `longPathAware` in the Windows manifest and added `\\?\` and `\\?\UNC\` extended-length prefixing for long paths.
+- **Server idle warmup race**: Resetting or disposing the Windows PDH sampler mid-warmup now reports unavailable instead of a false `0 B/s` idle sample.
+- **FTP connect and reconnect retries**: Initial folder connections and reconnects after a server-busy pause now retry up to `retryCount` instead of aborting the rest of the pass.
+- **Copy stop flush and cleanup**: Stopping Copy waits briefly in the background for `progress.json` to finish writing before disposing worker handles, scans all saved pair indices beyond 20, and clears timers, logs, and history if polling hits an error.
+- **Window exit cleanup**: Closing the app window now stops active operations, waits briefly for Copy progress to flush, flushes buffered logs, and closes SQLite.
+- **Profile reload and test isolation**: Dropped duplicate provider reloads after profile selection and skipped saving recent folders in FTP when `persistSettings` is off.
+
+### Changed
+- **Application Support storage**: Moved the SQLite database, logs, and checkpoint files from `Documents/FilesUtility` to the OS Application Support folder (with one-time copy-over for existing installs) to avoid Windows OneDrive sync locks.
+- **Store User Manual and logs**: Microsoft Store builds now describe automatic Store updates instead of the hidden in-app updater, and Transfer resume logs explain that remaining files are scanned from source.
+- **Store MSIX verification and Rust cleanup**: Added `sqlite3.dll`, `vcruntime140.dll`, and `msvcp140.dll` to the Release workflow's MSIX entry check and resolved all Rust Clippy warnings.
+
+### Security
+- **Windows DPAPI credential storage**: Saved FTP passwords on Windows are now protected with `CryptProtectData` / `CryptUnprotectData` bound to the Windows account and profile ID, while keeping decoding support for older `v1:` entries and macOS/Linux.
+
 <!-- Gene - Dec, 3, 2026: Add v1.2.7 changelog entry -->
 ## [1.2.7] - 2026-12-03
 

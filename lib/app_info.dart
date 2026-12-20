@@ -17,12 +17,14 @@ class AppInfo {
   // Gene - Nov, 24, 2026: Bump appVersion to 1.2.4 to stay synchronized with pubspec.yaml
   // Gene - Nov, 26, 2026: Bump appVersion to 1.2.5 to stay synchronized with pubspec.yaml
   // Gene - Dec, 3, 2026: Bump appVersion to 1.2.7 to match pubspec.yaml
+  // Gene - Dec, 20, 2026: bump appVersion to 1.2.8 to match pubspec.yaml
+  // static const String appVersion = '1.2.7';
   // static const String appVersion = '1.2.5';
   // static const String appVersion = '1.2.4';
   // static const String appVersion = '1.2.2';
   // static const String appVersion = '1.2.1';
   // static const String appVersion = '1.2.0';
-  static const String appVersion = '1.2.7';
+  static const String appVersion = '1.2.8';
 
   // Gene - Nov, 23, 2026: Support compile-time STORE_BUILD flag to disable external self-updates in Microsoft Store builds
   static const bool isStoreBuild = bool.fromEnvironment(
