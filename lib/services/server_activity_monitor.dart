@@ -72,6 +72,260 @@ abstract class ServerActivitySampler {
   Future<ServerActivitySample> sample();
   void reset();
   void dispose();
+
+  // Gene - Dec, 28, 2026: Select native activity sampler across Windows, macOS, and Linux.
+  static bool get isCurrentPlatformSupported =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
+  static ServerActivitySampler platformDefault() {
+    if (Platform.isWindows) return WindowsPdhServerActivitySampler();
+    if (Platform.isMacOS) return MacOsServerActivitySampler();
+    if (Platform.isLinux) return LinuxServerActivitySampler();
+    return WindowsPdhServerActivitySampler();
+  }
+}
+
+// Gene - Dec, 28, 2026: Cross-platform network traffic delta counters for Linux (/proc/net/dev) and macOS (netstat -ibn).
+class NetworkRxCounters {
+  final int rxBytes;
+  final int rxPackets;
+
+  const NetworkRxCounters({required this.rxBytes, required this.rxPackets});
+}
+
+NetworkRxCounters? parseLinuxProcNetDev(String content) {
+  int totalBytes = 0;
+  int totalPackets = 0;
+  bool foundAny = false;
+
+  for (final rawLine in content.split('\n')) {
+    final colonIdx = rawLine.indexOf(':');
+    if (colonIdx <= 0) continue;
+    final iface = rawLine.substring(0, colonIdx).trim();
+    if (iface.isEmpty || iface == 'lo') continue;
+    final fields = rawLine.substring(colonIdx + 1).trim().split(RegExp(r'\s+'));
+    if (fields.length < 2) continue;
+    final rxBytes = int.tryParse(fields[0]);
+    final rxPackets = int.tryParse(fields[1]);
+    if (rxBytes == null || rxPackets == null) continue;
+    totalBytes += rxBytes;
+    totalPackets += rxPackets;
+    foundAny = true;
+  }
+
+  if (!foundAny) return null;
+  return NetworkRxCounters(rxBytes: totalBytes, rxPackets: totalPackets);
+}
+
+NetworkRxCounters? parseMacOsNetstatIbn(String output) {
+  int totalBytes = 0;
+  int totalPackets = 0;
+  final seenLinks = <String>{};
+  int? ipktsCol;
+  int? ibytesCol;
+
+  for (final rawLine in output.split('\n')) {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) continue;
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.first == 'Name') {
+      ipktsCol = parts.indexOf('Ipkts');
+      ibytesCol = parts.indexOf('Ibytes');
+      continue;
+    }
+    if (parts.length < 7) continue;
+    final iface = parts[0];
+    if (iface.startsWith('lo')) continue;
+
+    // Only count hardware Link rows (`<Link#N>`) once per interface to avoid double-counting IPv4/IPv6 aliases.
+    final linkIdx = parts.indexWhere((t) => t.startsWith('<Link#'));
+    if (linkIdx < 0) continue;
+    final key = '$iface:${parts[linkIdx]}';
+    if (!seenLinks.add(key)) continue;
+
+    // Columns after `<Link#N>`: optional MAC address before Ipkts/Ierrs/Ibytes.
+    // Standard macOS `netstat -ibn` columns: Name Mtu Network [Address] Ipkts Ierrs Ibytes Opkts Oerrs Obytes Coll
+    // When Address is absent (e.g. utun/gif), shift left by 1 relative to header.
+    final hasAddressCol =
+        parts.length >= 10 &&
+        int.tryParse(parts[linkIdx + 1]) == null &&
+        parts[linkIdx + 1].contains(':');
+    final int pktIndex;
+    final int byteIndex;
+    if (ipktsCol != null && ibytesCol != null && parts.length >= 10) {
+      final shift = hasAddressCol ? 0 : -1;
+      pktIndex = (ipktsCol + shift).clamp(0, parts.length - 1);
+      byteIndex = (ibytesCol + shift).clamp(0, parts.length - 1);
+    } else {
+      pktIndex = hasAddressCol ? linkIdx + 2 : linkIdx + 1;
+      byteIndex = pktIndex + 2;
+    }
+
+    if (byteIndex >= parts.length) continue;
+    final pkts = int.tryParse(parts[pktIndex]);
+    final bytes = int.tryParse(parts[byteIndex]);
+    if (pkts == null || bytes == null) continue;
+    totalPackets += pkts;
+    totalBytes += bytes;
+  }
+
+  if (seenLinks.isEmpty) return null;
+  return NetworkRxCounters(rxBytes: totalBytes, rxPackets: totalPackets);
+}
+
+class _DeltaNetworkSampler implements ServerActivitySampler {
+  final String _sourceLabel;
+  final bool Function() _platformCheck;
+  final Future<NetworkRxCounters?> Function() _readCounters;
+  final Duration _warmupDelay;
+  final DateTime Function() _nowProvider;
+
+  NetworkRxCounters? _prevCounters;
+  DateTime? _prevTime;
+  bool _disposed = false;
+  int _generation = 0;
+
+  _DeltaNetworkSampler({
+    required String sourceLabel,
+    required bool Function() platformCheck,
+    required Future<NetworkRxCounters?> Function() readCounters,
+    Duration warmupDelay = const Duration(milliseconds: 500),
+    DateTime Function()? nowProvider,
+  }) : _sourceLabel = sourceLabel,
+       _platformCheck = platformCheck,
+       _readCounters = readCounters,
+       _warmupDelay = warmupDelay,
+       _nowProvider = nowProvider ?? DateTime.now;
+
+  @override
+  bool get isSupported => _platformCheck();
+
+  @override
+  Future<ServerActivitySample> sample() async {
+    if (!isSupported) return const ServerActivitySample.unsupported();
+    if (_disposed) {
+      return const ServerActivitySample.unavailable(
+        'Activity monitor is disposed.',
+      );
+    }
+
+    final gen = _generation;
+    if (_prevCounters == null || _prevTime == null) {
+      final first = await _readCounters();
+      if (first == null) {
+        return ServerActivitySample.unavailable(
+          'Failed to read $_sourceLabel counters.',
+        );
+      }
+      _prevCounters = first;
+      _prevTime = _nowProvider();
+      if (_warmupDelay > Duration.zero) {
+        await Future<void>.delayed(_warmupDelay);
+      }
+      if (_disposed || _generation != gen) {
+        return const ServerActivitySample.unavailable(
+          'Activity sampler reset during warmup.',
+        );
+      }
+    }
+
+    final next = await _readCounters();
+    final now = _nowProvider();
+    if (next == null) {
+      reset();
+      return ServerActivitySample.unavailable(
+        'Failed to read $_sourceLabel counters.',
+      );
+    }
+
+    final prev = _prevCounters!;
+    final elapsedSec = now.difference(_prevTime!).inMicroseconds / 1000000.0;
+    _prevCounters = next;
+    _prevTime = now;
+
+    if (elapsedSec <= 0.001) {
+      return ServerActivitySample(
+        supported: true,
+        available: true,
+        incomingBytesPerSec: 0,
+        incomingRequestsPerSec: 0,
+        sourceLabel: _sourceLabel,
+      );
+    }
+
+    final deltaBytes = (next.rxBytes - prev.rxBytes).clamp(0, 1 << 60);
+    final deltaPackets = (next.rxPackets - prev.rxPackets).clamp(0, 1 << 60);
+    // Approximate incoming request bursts from packet rate scaled conservatively.
+    final bytesPerSec = deltaBytes / elapsedSec;
+    final reqsPerSec = (deltaPackets / elapsedSec) / 20.0;
+
+    return ServerActivitySample(
+      supported: true,
+      available: true,
+      incomingBytesPerSec: bytesPerSec,
+      incomingRequestsPerSec: reqsPerSec,
+      sourceLabel: _sourceLabel,
+    );
+  }
+
+  @override
+  void reset() {
+    _generation++;
+    _prevCounters = null;
+    _prevTime = null;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    reset();
+  }
+}
+
+class LinuxServerActivitySampler extends _DeltaNetworkSampler {
+  LinuxServerActivitySampler({
+    Future<String?> Function()? readProcNetDev,
+    super.warmupDelay,
+    super.nowProvider,
+    bool forceSupported = false,
+  }) : super(
+         sourceLabel: 'Linux Net',
+         platformCheck: () => forceSupported || Platform.isLinux,
+         readCounters: () async {
+           try {
+             final raw = readProcNetDev != null
+                 ? await readProcNetDev()
+                 : await File('/proc/net/dev').readAsString();
+             if (raw == null) return null;
+             return parseLinuxProcNetDev(raw);
+           } catch (_) {
+             return null;
+           }
+         },
+       );
+}
+
+class MacOsServerActivitySampler extends _DeltaNetworkSampler {
+  MacOsServerActivitySampler({
+    Future<String?> Function()? runNetstat,
+    super.warmupDelay,
+    super.nowProvider,
+    bool forceSupported = false,
+  }) : super(
+         sourceLabel: 'macOS Net',
+         platformCheck: () => forceSupported || Platform.isMacOS,
+         readCounters: () async {
+           try {
+             final raw = runNetstat != null
+                 ? await runNetstat()
+                 : (await Process.run('netstat', ['-ibn'])).stdout.toString();
+             if (raw == null) return null;
+             return parseMacOsNetstatIbn(raw);
+           } catch (_) {
+             return null;
+           }
+         },
+       );
 }
 
 // Mirrors Win32 PDH_FMT_COUNTERVALUE with natural 8-byte alignment for the union.
@@ -470,10 +724,16 @@ class ServerIdleGate {
   ServerActivitySample? lastSample;
   bool _warnedUnavailable = false;
 
+  // ServerIdleGate({
+  //   ServerActivitySampler? sampler,
+  //   DateTime Function()? nowProvider,
+  // }) : _sampler = sampler ?? WindowsPdhServerActivitySampler(),
+  //      _nowProvider = nowProvider ?? DateTime.now;
+  // Gene - Dec, 28, 2026: Use platformDefault sampler so Windows, macOS, and Linux all support idle gating.
   ServerIdleGate({
     ServerActivitySampler? sampler,
     DateTime Function()? nowProvider,
-  }) : _sampler = sampler ?? WindowsPdhServerActivitySampler(),
+  }) : _sampler = sampler ?? ServerActivitySampler.platformDefault(),
        _nowProvider = nowProvider ?? DateTime.now;
 
   Future<ServerIdleEvaluation> evaluate({

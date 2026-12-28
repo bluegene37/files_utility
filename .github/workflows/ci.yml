@@ -31,14 +31,21 @@ jobs:
       - name: Run Rust Unit Tests
         run: cargo test --manifest-path native/transfer_engine/Cargo.toml
 
+      # Gene - Dec, 28, 2026: Run Clippy on the Rust engine in CI.
+      - name: Run Rust Clippy
+        run: cargo clippy --manifest-path native/transfer_engine/Cargo.toml --all-targets -- -D warnings
+
       - name: Install Dependencies
         run: flutter pub get
 
       # Gene - Nov, 25, 2026: Include hook/ directory in Dart formatting check.
       # - name: Check Formatting
       #   run: dart format --output=none --set-exit-if-changed lib test
+      # Gene - Dec, 28, 2026: Include bin/ headless CLI directory in Dart formatting check.
+      # - name: Check Formatting
+      #   run: dart format --output=none --set-exit-if-changed lib test hook
       - name: Check Formatting
-        run: dart format --output=none --set-exit-if-changed lib test hook
+        run: dart format --output=none --set-exit-if-changed lib test hook bin
 
       - name: Run Static Analysis
         run: flutter analyze --fatal-infos

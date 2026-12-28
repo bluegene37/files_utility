@@ -11,6 +11,10 @@ import '../widgets/help_shortcut_wrapper.dart';
 import '../services/window_service.dart';
 // Gene - Dec, 3, 2026: Import reusable server idle schedule row widget.
 import '../widgets/server_idle_schedule_row.dart';
+// Gene - Dec, 28, 2026: Add v2 dry-run preview and destination disk-free badge.
+import '../services/rust_v2_engine.dart';
+import '../widgets/throughput_sparkline.dart';
+import '../widgets/v2_dry_run_action.dart';
 
 class TransferFilesScreen extends StatelessWidget {
   const TransferFilesScreen({super.key});
@@ -806,6 +810,52 @@ class TransferFilesScreen extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          // Gene - Dec, 28, 2026: Show destination free space badge and one-click Dry Run simulation in Transfer app bar.
+          Builder(
+            builder: (ctx) {
+              final p = Provider.of<TransferFilesProvider>(ctx);
+              final canDryRun =
+                  !p.isProcessing &&
+                  (p.sourcePath?.trim().isNotEmpty ?? false) &&
+                  (p.destPath?.trim().isNotEmpty ?? false);
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DiskFreeSpaceBadge(path: p.destPath),
+                  const SizedBox(width: 8),
+                  V2DryRunActionButton(
+                    operationLabel: 'Transfer',
+                    accentColor: ctx.primaryAccent,
+                    enabled: canDryRun,
+                    startDryRunJob: () => RustV2Job.startTransfer(
+                      sourcePath: p.sourcePath!,
+                      destPath: p.destPath!,
+                      enableAgeFilter: p.enableAgeFilter,
+                      ageThresholdEpochMs: computeAgeThresholdEpochMs(
+                        p.ageFilterValue,
+                        p.ageFilterUnit,
+                      ),
+                      enableDateRange: p.enableDateRange,
+                      fromInclusiveEpochMs: DateTime(
+                        p.fromDate.year,
+                        p.fromDate.month,
+                        p.fromDate.day,
+                      ).millisecondsSinceEpoch,
+                      toExclusiveEpochMs: DateTime(
+                        p.toDate.year,
+                        p.toDate.month,
+                        p.toDate.day + 1,
+                      ).millisecondsSinceEpoch,
+                      excludeSubfolders: p.excludeSubfolders,
+                      options: dryRunDefaultOptions(),
+                    ),
+                    onProceed: p.startProcessing,
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(width: 8),
           const HelpManualButton(topicId: 'transfer_files'),
           const SizedBox(width: 4),
           const ThemeToggleButton(),

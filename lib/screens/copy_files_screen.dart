@@ -11,6 +11,10 @@ import '../widgets/help_shortcut_wrapper.dart';
 import '../services/window_service.dart';
 // Gene - Dec, 3, 2026: Import reusable server idle schedule row widget.
 import '../widgets/server_idle_schedule_row.dart';
+// Gene - Dec, 28, 2026: Add v2 dry-run preview and destination disk-free badge to Copy screen.
+import '../services/rust_v2_engine.dart';
+import '../widgets/throughput_sparkline.dart';
+import '../widgets/v2_dry_run_action.dart';
 
 class CopyFilesScreen extends StatelessWidget {
   const CopyFilesScreen({super.key});
@@ -789,6 +793,47 @@ class CopyFilesScreen extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          // Gene - Dec, 28, 2026: Show destination free space badge and one-click Dry Run simulation in Copy app bar.
+          DiskFreeSpaceBadge(
+            path: provider.useMultipleDirectories
+                ? (provider.directoryPairs.isNotEmpty
+                      ? provider.directoryPairs.first.destPath
+                      : null)
+                : provider.destPath,
+          ),
+          const SizedBox(width: 8),
+          V2DryRunActionButton(
+            operationLabel: 'Copy',
+            accentColor: context.copyAccent,
+            enabled:
+                !provider.isProcessing &&
+                !provider.useMultipleDirectories &&
+                (provider.sourcePath?.trim().isNotEmpty ?? false) &&
+                (provider.destPath?.trim().isNotEmpty ?? false),
+            startDryRunJob: () => RustV2Job.startCopy(
+              sourcePath: provider.sourcePath!,
+              destPath: provider.destPath!,
+              enableAgeFilter: provider.enableAgeFilter,
+              ageThresholdEpochMs: computeAgeThresholdEpochMs(
+                provider.ageFilterValue,
+                provider.ageFilterUnit,
+              ),
+              enableDateRange: provider.enableDateRange,
+              fromInclusiveEpochMs: DateTime(
+                provider.fromDate.year,
+                provider.fromDate.month,
+                provider.fromDate.day,
+              ).millisecondsSinceEpoch,
+              toExclusiveEpochMs: DateTime(
+                provider.toDate.year,
+                provider.toDate.month,
+                provider.toDate.day + 1,
+              ).millisecondsSinceEpoch,
+              options: dryRunDefaultOptions(),
+            ),
+            onProceed: provider.startProcessing,
+          ),
+          const SizedBox(width: 6),
           IconButton(
             key: const Key('copy_import_settings_btn'),
             icon: Icon(

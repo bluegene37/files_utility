@@ -763,6 +763,8 @@ class AppSqliteService {
       configSummary: Value(record.configSummary),
       sourcePath: Value(record.sourcePath),
       destPath: Value(record.destPath),
+      bytesProcessed: Value(record.bytesProcessed),
+      avgBytesPerSec: Value(record.avgBytesPerSec),
     );
   }
 
@@ -783,6 +785,8 @@ class AppSqliteService {
       configSummary: row.configSummary ?? '',
       sourcePath: row.sourcePath,
       destPath: row.destPath,
+      bytesProcessed: row.bytesProcessed,
+      avgBytesPerSec: row.avgBytesPerSec,
     );
   }
 
@@ -923,6 +927,59 @@ class AppSqliteService {
     await migrateLegacyHistoryFiles();
     final db = await database;
     await db.deleteRunHistory(profileId: profileId, operation: operation);
+  }
+
+  // Gene - Dec, 28, 2026: Drift v3 helpers for multi-step pipelines and persistent failed-file retry lists.
+  Future<List<PipelineRow>> loadPipelines(String profileId) async {
+    final db = await database;
+    return db.fetchPipelines(profileId);
+  }
+
+  Future<void> savePipelineRow(PipelinesCompanion entry) async {
+    final db = await database;
+    await db.upsertPipelineRow(entry);
+  }
+
+  Future<void> deletePipeline(String pipelineId) async {
+    final db = await database;
+    await db.deletePipelineRow(pipelineId);
+  }
+
+  Future<void> saveFailedFiles({
+    required String runId,
+    required String profileId,
+    required String operation,
+    required List<Map<String, String>> items,
+  }) async {
+    final db = await database;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final rows = <FailedFileEntriesCompanion>[];
+    for (int i = 0; i < items.length; i++) {
+      final item = items[i];
+      rows.add(
+        FailedFileEntriesCompanion.insert(
+          id: '${runId}_$i',
+          runId: runId,
+          profileId: profileId,
+          operation: operation,
+          sourcePath: item['src'] ?? '',
+          destPath: Value(item['dest']),
+          reason: item['reason'] ?? '',
+          createdAt: nowIso,
+        ),
+      );
+    }
+    await db.replaceFailedFilesForRun(runId, rows);
+  }
+
+  Future<List<FailedFileRow>> loadFailedFilesForRun(String runId) async {
+    final db = await database;
+    return db.fetchFailedFilesForRun(runId);
+  }
+
+  Future<void> clearFailedFilesForRun(String runId) async {
+    final db = await database;
+    await db.deleteFailedFilesForRun(runId);
   }
 
   Future<void> close() async {

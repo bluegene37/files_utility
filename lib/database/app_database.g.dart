@@ -1145,6 +1145,28 @@ class $RunHistoryEntriesTable extends RunHistoryEntries
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _bytesProcessedMeta = const VerificationMeta(
+    'bytesProcessed',
+  );
+  @override
+  late final GeneratedColumn<int> bytesProcessed = GeneratedColumn<int>(
+    'bytes_processed',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _avgBytesPerSecMeta = const VerificationMeta(
+    'avgBytesPerSec',
+  );
+  @override
+  late final GeneratedColumn<int> avgBytesPerSec = GeneratedColumn<int>(
+    'avg_bytes_per_sec',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1159,6 +1181,8 @@ class $RunHistoryEntriesTable extends RunHistoryEntries
     configSummary,
     sourcePath,
     destPath,
+    bytesProcessed,
+    avgBytesPerSec,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1264,6 +1288,24 @@ class $RunHistoryEntriesTable extends RunHistoryEntries
         destPath.isAcceptableOrUnknown(data['dest_path']!, _destPathMeta),
       );
     }
+    if (data.containsKey('bytes_processed')) {
+      context.handle(
+        _bytesProcessedMeta,
+        bytesProcessed.isAcceptableOrUnknown(
+          data['bytes_processed']!,
+          _bytesProcessedMeta,
+        ),
+      );
+    }
+    if (data.containsKey('avg_bytes_per_sec')) {
+      context.handle(
+        _avgBytesPerSecMeta,
+        avgBytesPerSec.isAcceptableOrUnknown(
+          data['avg_bytes_per_sec']!,
+          _avgBytesPerSecMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -1321,6 +1363,14 @@ class $RunHistoryEntriesTable extends RunHistoryEntries
         DriftSqlType.string,
         data['${effectivePrefix}dest_path'],
       ),
+      bytesProcessed: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}bytes_processed'],
+      ),
+      avgBytesPerSec: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}avg_bytes_per_sec'],
+      ),
     );
   }
 
@@ -1343,6 +1393,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
   final String? configSummary;
   final String? sourcePath;
   final String? destPath;
+  final int? bytesProcessed;
+  final int? avgBytesPerSec;
   const RunHistoryRow({
     required this.id,
     required this.profileId,
@@ -1356,6 +1408,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
     this.configSummary,
     this.sourcePath,
     this.destPath,
+    this.bytesProcessed,
+    this.avgBytesPerSec,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1377,6 +1431,12 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
     }
     if (!nullToAbsent || destPath != null) {
       map['dest_path'] = Variable<String>(destPath);
+    }
+    if (!nullToAbsent || bytesProcessed != null) {
+      map['bytes_processed'] = Variable<int>(bytesProcessed);
+    }
+    if (!nullToAbsent || avgBytesPerSec != null) {
+      map['avg_bytes_per_sec'] = Variable<int>(avgBytesPerSec);
     }
     return map;
   }
@@ -1401,6 +1461,12 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
       destPath: destPath == null && nullToAbsent
           ? const Value.absent()
           : Value(destPath),
+      bytesProcessed: bytesProcessed == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bytesProcessed),
+      avgBytesPerSec: avgBytesPerSec == null && nullToAbsent
+          ? const Value.absent()
+          : Value(avgBytesPerSec),
     );
   }
 
@@ -1422,6 +1488,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
       configSummary: serializer.fromJson<String?>(json['configSummary']),
       sourcePath: serializer.fromJson<String?>(json['sourcePath']),
       destPath: serializer.fromJson<String?>(json['destPath']),
+      bytesProcessed: serializer.fromJson<int?>(json['bytesProcessed']),
+      avgBytesPerSec: serializer.fromJson<int?>(json['avgBytesPerSec']),
     );
   }
   @override
@@ -1440,6 +1508,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
       'configSummary': serializer.toJson<String?>(configSummary),
       'sourcePath': serializer.toJson<String?>(sourcePath),
       'destPath': serializer.toJson<String?>(destPath),
+      'bytesProcessed': serializer.toJson<int?>(bytesProcessed),
+      'avgBytesPerSec': serializer.toJson<int?>(avgBytesPerSec),
     };
   }
 
@@ -1456,6 +1526,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
     Value<String?> configSummary = const Value.absent(),
     Value<String?> sourcePath = const Value.absent(),
     Value<String?> destPath = const Value.absent(),
+    Value<int?> bytesProcessed = const Value.absent(),
+    Value<int?> avgBytesPerSec = const Value.absent(),
   }) => RunHistoryRow(
     id: id ?? this.id,
     profileId: profileId ?? this.profileId,
@@ -1471,6 +1543,12 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
         : this.configSummary,
     sourcePath: sourcePath.present ? sourcePath.value : this.sourcePath,
     destPath: destPath.present ? destPath.value : this.destPath,
+    bytesProcessed: bytesProcessed.present
+        ? bytesProcessed.value
+        : this.bytesProcessed,
+    avgBytesPerSec: avgBytesPerSec.present
+        ? avgBytesPerSec.value
+        : this.avgBytesPerSec,
   );
   RunHistoryRow copyWithCompanion(RunHistoryEntriesCompanion data) {
     return RunHistoryRow(
@@ -1494,6 +1572,12 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
           ? data.sourcePath.value
           : this.sourcePath,
       destPath: data.destPath.present ? data.destPath.value : this.destPath,
+      bytesProcessed: data.bytesProcessed.present
+          ? data.bytesProcessed.value
+          : this.bytesProcessed,
+      avgBytesPerSec: data.avgBytesPerSec.present
+          ? data.avgBytesPerSec.value
+          : this.avgBytesPerSec,
     );
   }
 
@@ -1511,7 +1595,9 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
           ..write('status: $status, ')
           ..write('configSummary: $configSummary, ')
           ..write('sourcePath: $sourcePath, ')
-          ..write('destPath: $destPath')
+          ..write('destPath: $destPath, ')
+          ..write('bytesProcessed: $bytesProcessed, ')
+          ..write('avgBytesPerSec: $avgBytesPerSec')
           ..write(')'))
         .toString();
   }
@@ -1530,6 +1616,8 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
     configSummary,
     sourcePath,
     destPath,
+    bytesProcessed,
+    avgBytesPerSec,
   );
   @override
   bool operator ==(Object other) =>
@@ -1546,7 +1634,9 @@ class RunHistoryRow extends DataClass implements Insertable<RunHistoryRow> {
           other.status == this.status &&
           other.configSummary == this.configSummary &&
           other.sourcePath == this.sourcePath &&
-          other.destPath == this.destPath);
+          other.destPath == this.destPath &&
+          other.bytesProcessed == this.bytesProcessed &&
+          other.avgBytesPerSec == this.avgBytesPerSec);
 }
 
 class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
@@ -1562,6 +1652,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
   final Value<String?> configSummary;
   final Value<String?> sourcePath;
   final Value<String?> destPath;
+  final Value<int?> bytesProcessed;
+  final Value<int?> avgBytesPerSec;
   final Value<int> rowid;
   const RunHistoryEntriesCompanion({
     this.id = const Value.absent(),
@@ -1576,6 +1668,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
     this.configSummary = const Value.absent(),
     this.sourcePath = const Value.absent(),
     this.destPath = const Value.absent(),
+    this.bytesProcessed = const Value.absent(),
+    this.avgBytesPerSec = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   RunHistoryEntriesCompanion.insert({
@@ -1591,6 +1685,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
     this.configSummary = const Value.absent(),
     this.sourcePath = const Value.absent(),
     this.destPath = const Value.absent(),
+    this.bytesProcessed = const Value.absent(),
+    this.avgBytesPerSec = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        operation = Value(operation),
@@ -1612,6 +1708,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
     Expression<String>? configSummary,
     Expression<String>? sourcePath,
     Expression<String>? destPath,
+    Expression<int>? bytesProcessed,
+    Expression<int>? avgBytesPerSec,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1627,6 +1725,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
       if (configSummary != null) 'config_summary': configSummary,
       if (sourcePath != null) 'source_path': sourcePath,
       if (destPath != null) 'dest_path': destPath,
+      if (bytesProcessed != null) 'bytes_processed': bytesProcessed,
+      if (avgBytesPerSec != null) 'avg_bytes_per_sec': avgBytesPerSec,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1644,6 +1744,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
     Value<String?>? configSummary,
     Value<String?>? sourcePath,
     Value<String?>? destPath,
+    Value<int?>? bytesProcessed,
+    Value<int?>? avgBytesPerSec,
     Value<int>? rowid,
   }) {
     return RunHistoryEntriesCompanion(
@@ -1659,6 +1761,8 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
       configSummary: configSummary ?? this.configSummary,
       sourcePath: sourcePath ?? this.sourcePath,
       destPath: destPath ?? this.destPath,
+      bytesProcessed: bytesProcessed ?? this.bytesProcessed,
+      avgBytesPerSec: avgBytesPerSec ?? this.avgBytesPerSec,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1702,6 +1806,12 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
     if (destPath.present) {
       map['dest_path'] = Variable<String>(destPath.value);
     }
+    if (bytesProcessed.present) {
+      map['bytes_processed'] = Variable<int>(bytesProcessed.value);
+    }
+    if (avgBytesPerSec.present) {
+      map['avg_bytes_per_sec'] = Variable<int>(avgBytesPerSec.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1723,6 +1833,1092 @@ class RunHistoryEntriesCompanion extends UpdateCompanion<RunHistoryRow> {
           ..write('configSummary: $configSummary, ')
           ..write('sourcePath: $sourcePath, ')
           ..write('destPath: $destPath, ')
+          ..write('bytesProcessed: $bytesProcessed, ')
+          ..write('avgBytesPerSec: $avgBytesPerSec, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PipelinesTable extends Pipelines
+    with TableInfo<$PipelinesTable, PipelineRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PipelinesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileIdMeta = const VerificationMeta(
+    'profileId',
+  );
+  @override
+  late final GeneratedColumn<String> profileId = GeneratedColumn<String>(
+    'profile_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _descriptionMeta = const VerificationMeta(
+    'description',
+  );
+  @override
+  late final GeneratedColumn<String> description = GeneratedColumn<String>(
+    'description',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stepsJsonMeta = const VerificationMeta(
+    'stepsJson',
+  );
+  @override
+  late final GeneratedColumn<String> stepsJson = GeneratedColumn<String>(
+    'steps_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _scheduleJsonMeta = const VerificationMeta(
+    'scheduleJson',
+  );
+  @override
+  late final GeneratedColumn<String> scheduleJson = GeneratedColumn<String>(
+    'schedule_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isEnabledMeta = const VerificationMeta(
+    'isEnabled',
+  );
+  @override
+  late final GeneratedColumn<bool> isEnabled = GeneratedColumn<bool>(
+    'is_enabled',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_enabled" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _lastRunAtMeta = const VerificationMeta(
+    'lastRunAt',
+  );
+  @override
+  late final GeneratedColumn<String> lastRunAt = GeneratedColumn<String>(
+    'last_run_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<String> updatedAt = GeneratedColumn<String>(
+    'updated_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    profileId,
+    name,
+    description,
+    stepsJson,
+    scheduleJson,
+    isEnabled,
+    lastRunAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pipelines';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PipelineRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('profile_id')) {
+      context.handle(
+        _profileIdMeta,
+        profileId.isAcceptableOrUnknown(data['profile_id']!, _profileIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_profileIdMeta);
+    }
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('description')) {
+      context.handle(
+        _descriptionMeta,
+        description.isAcceptableOrUnknown(
+          data['description']!,
+          _descriptionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('steps_json')) {
+      context.handle(
+        _stepsJsonMeta,
+        stepsJson.isAcceptableOrUnknown(data['steps_json']!, _stepsJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stepsJsonMeta);
+    }
+    if (data.containsKey('schedule_json')) {
+      context.handle(
+        _scheduleJsonMeta,
+        scheduleJson.isAcceptableOrUnknown(
+          data['schedule_json']!,
+          _scheduleJsonMeta,
+        ),
+      );
+    }
+    if (data.containsKey('is_enabled')) {
+      context.handle(
+        _isEnabledMeta,
+        isEnabled.isAcceptableOrUnknown(data['is_enabled']!, _isEnabledMeta),
+      );
+    }
+    if (data.containsKey('last_run_at')) {
+      context.handle(
+        _lastRunAtMeta,
+        lastRunAt.isAcceptableOrUnknown(data['last_run_at']!, _lastRunAtMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PipelineRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PipelineRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      profileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_id'],
+      )!,
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      description: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}description'],
+      ),
+      stepsJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}steps_json'],
+      )!,
+      scheduleJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}schedule_json'],
+      ),
+      isEnabled: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_enabled'],
+      )!,
+      lastRunAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_run_at'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}updated_at'],
+      ),
+    );
+  }
+
+  @override
+  $PipelinesTable createAlias(String alias) {
+    return $PipelinesTable(attachedDatabase, alias);
+  }
+}
+
+class PipelineRow extends DataClass implements Insertable<PipelineRow> {
+  final String id;
+  final String profileId;
+  final String name;
+  final String? description;
+  final String stepsJson;
+  final String? scheduleJson;
+  final bool isEnabled;
+  final String? lastRunAt;
+  final String? updatedAt;
+  const PipelineRow({
+    required this.id,
+    required this.profileId,
+    required this.name,
+    this.description,
+    required this.stepsJson,
+    this.scheduleJson,
+    required this.isEnabled,
+    this.lastRunAt,
+    this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['profile_id'] = Variable<String>(profileId);
+    map['name'] = Variable<String>(name);
+    if (!nullToAbsent || description != null) {
+      map['description'] = Variable<String>(description);
+    }
+    map['steps_json'] = Variable<String>(stepsJson);
+    if (!nullToAbsent || scheduleJson != null) {
+      map['schedule_json'] = Variable<String>(scheduleJson);
+    }
+    map['is_enabled'] = Variable<bool>(isEnabled);
+    if (!nullToAbsent || lastRunAt != null) {
+      map['last_run_at'] = Variable<String>(lastRunAt);
+    }
+    if (!nullToAbsent || updatedAt != null) {
+      map['updated_at'] = Variable<String>(updatedAt);
+    }
+    return map;
+  }
+
+  PipelinesCompanion toCompanion(bool nullToAbsent) {
+    return PipelinesCompanion(
+      id: Value(id),
+      profileId: Value(profileId),
+      name: Value(name),
+      description: description == null && nullToAbsent
+          ? const Value.absent()
+          : Value(description),
+      stepsJson: Value(stepsJson),
+      scheduleJson: scheduleJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(scheduleJson),
+      isEnabled: Value(isEnabled),
+      lastRunAt: lastRunAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastRunAt),
+      updatedAt: updatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(updatedAt),
+    );
+  }
+
+  factory PipelineRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PipelineRow(
+      id: serializer.fromJson<String>(json['id']),
+      profileId: serializer.fromJson<String>(json['profileId']),
+      name: serializer.fromJson<String>(json['name']),
+      description: serializer.fromJson<String?>(json['description']),
+      stepsJson: serializer.fromJson<String>(json['stepsJson']),
+      scheduleJson: serializer.fromJson<String?>(json['scheduleJson']),
+      isEnabled: serializer.fromJson<bool>(json['isEnabled']),
+      lastRunAt: serializer.fromJson<String?>(json['lastRunAt']),
+      updatedAt: serializer.fromJson<String?>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'profileId': serializer.toJson<String>(profileId),
+      'name': serializer.toJson<String>(name),
+      'description': serializer.toJson<String?>(description),
+      'stepsJson': serializer.toJson<String>(stepsJson),
+      'scheduleJson': serializer.toJson<String?>(scheduleJson),
+      'isEnabled': serializer.toJson<bool>(isEnabled),
+      'lastRunAt': serializer.toJson<String?>(lastRunAt),
+      'updatedAt': serializer.toJson<String?>(updatedAt),
+    };
+  }
+
+  PipelineRow copyWith({
+    String? id,
+    String? profileId,
+    String? name,
+    Value<String?> description = const Value.absent(),
+    String? stepsJson,
+    Value<String?> scheduleJson = const Value.absent(),
+    bool? isEnabled,
+    Value<String?> lastRunAt = const Value.absent(),
+    Value<String?> updatedAt = const Value.absent(),
+  }) => PipelineRow(
+    id: id ?? this.id,
+    profileId: profileId ?? this.profileId,
+    name: name ?? this.name,
+    description: description.present ? description.value : this.description,
+    stepsJson: stepsJson ?? this.stepsJson,
+    scheduleJson: scheduleJson.present ? scheduleJson.value : this.scheduleJson,
+    isEnabled: isEnabled ?? this.isEnabled,
+    lastRunAt: lastRunAt.present ? lastRunAt.value : this.lastRunAt,
+    updatedAt: updatedAt.present ? updatedAt.value : this.updatedAt,
+  );
+  PipelineRow copyWithCompanion(PipelinesCompanion data) {
+    return PipelineRow(
+      id: data.id.present ? data.id.value : this.id,
+      profileId: data.profileId.present ? data.profileId.value : this.profileId,
+      name: data.name.present ? data.name.value : this.name,
+      description: data.description.present
+          ? data.description.value
+          : this.description,
+      stepsJson: data.stepsJson.present ? data.stepsJson.value : this.stepsJson,
+      scheduleJson: data.scheduleJson.present
+          ? data.scheduleJson.value
+          : this.scheduleJson,
+      isEnabled: data.isEnabled.present ? data.isEnabled.value : this.isEnabled,
+      lastRunAt: data.lastRunAt.present ? data.lastRunAt.value : this.lastRunAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PipelineRow(')
+          ..write('id: $id, ')
+          ..write('profileId: $profileId, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('stepsJson: $stepsJson, ')
+          ..write('scheduleJson: $scheduleJson, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('lastRunAt: $lastRunAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    profileId,
+    name,
+    description,
+    stepsJson,
+    scheduleJson,
+    isEnabled,
+    lastRunAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PipelineRow &&
+          other.id == this.id &&
+          other.profileId == this.profileId &&
+          other.name == this.name &&
+          other.description == this.description &&
+          other.stepsJson == this.stepsJson &&
+          other.scheduleJson == this.scheduleJson &&
+          other.isEnabled == this.isEnabled &&
+          other.lastRunAt == this.lastRunAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class PipelinesCompanion extends UpdateCompanion<PipelineRow> {
+  final Value<String> id;
+  final Value<String> profileId;
+  final Value<String> name;
+  final Value<String?> description;
+  final Value<String> stepsJson;
+  final Value<String?> scheduleJson;
+  final Value<bool> isEnabled;
+  final Value<String?> lastRunAt;
+  final Value<String?> updatedAt;
+  final Value<int> rowid;
+  const PipelinesCompanion({
+    this.id = const Value.absent(),
+    this.profileId = const Value.absent(),
+    this.name = const Value.absent(),
+    this.description = const Value.absent(),
+    this.stepsJson = const Value.absent(),
+    this.scheduleJson = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.lastRunAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PipelinesCompanion.insert({
+    required String id,
+    required String profileId,
+    required String name,
+    this.description = const Value.absent(),
+    required String stepsJson,
+    this.scheduleJson = const Value.absent(),
+    this.isEnabled = const Value.absent(),
+    this.lastRunAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       profileId = Value(profileId),
+       name = Value(name),
+       stepsJson = Value(stepsJson);
+  static Insertable<PipelineRow> custom({
+    Expression<String>? id,
+    Expression<String>? profileId,
+    Expression<String>? name,
+    Expression<String>? description,
+    Expression<String>? stepsJson,
+    Expression<String>? scheduleJson,
+    Expression<bool>? isEnabled,
+    Expression<String>? lastRunAt,
+    Expression<String>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (profileId != null) 'profile_id': profileId,
+      if (name != null) 'name': name,
+      if (description != null) 'description': description,
+      if (stepsJson != null) 'steps_json': stepsJson,
+      if (scheduleJson != null) 'schedule_json': scheduleJson,
+      if (isEnabled != null) 'is_enabled': isEnabled,
+      if (lastRunAt != null) 'last_run_at': lastRunAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PipelinesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? profileId,
+    Value<String>? name,
+    Value<String?>? description,
+    Value<String>? stepsJson,
+    Value<String?>? scheduleJson,
+    Value<bool>? isEnabled,
+    Value<String?>? lastRunAt,
+    Value<String?>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return PipelinesCompanion(
+      id: id ?? this.id,
+      profileId: profileId ?? this.profileId,
+      name: name ?? this.name,
+      description: description ?? this.description,
+      stepsJson: stepsJson ?? this.stepsJson,
+      scheduleJson: scheduleJson ?? this.scheduleJson,
+      isEnabled: isEnabled ?? this.isEnabled,
+      lastRunAt: lastRunAt ?? this.lastRunAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (profileId.present) {
+      map['profile_id'] = Variable<String>(profileId.value);
+    }
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (description.present) {
+      map['description'] = Variable<String>(description.value);
+    }
+    if (stepsJson.present) {
+      map['steps_json'] = Variable<String>(stepsJson.value);
+    }
+    if (scheduleJson.present) {
+      map['schedule_json'] = Variable<String>(scheduleJson.value);
+    }
+    if (isEnabled.present) {
+      map['is_enabled'] = Variable<bool>(isEnabled.value);
+    }
+    if (lastRunAt.present) {
+      map['last_run_at'] = Variable<String>(lastRunAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<String>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PipelinesCompanion(')
+          ..write('id: $id, ')
+          ..write('profileId: $profileId, ')
+          ..write('name: $name, ')
+          ..write('description: $description, ')
+          ..write('stepsJson: $stepsJson, ')
+          ..write('scheduleJson: $scheduleJson, ')
+          ..write('isEnabled: $isEnabled, ')
+          ..write('lastRunAt: $lastRunAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $FailedFileEntriesTable extends FailedFileEntries
+    with TableInfo<$FailedFileEntriesTable, FailedFileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $FailedFileEntriesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _runIdMeta = const VerificationMeta('runId');
+  @override
+  late final GeneratedColumn<String> runId = GeneratedColumn<String>(
+    'run_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _profileIdMeta = const VerificationMeta(
+    'profileId',
+  );
+  @override
+  late final GeneratedColumn<String> profileId = GeneratedColumn<String>(
+    'profile_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _operationMeta = const VerificationMeta(
+    'operation',
+  );
+  @override
+  late final GeneratedColumn<String> operation = GeneratedColumn<String>(
+    'operation',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourcePathMeta = const VerificationMeta(
+    'sourcePath',
+  );
+  @override
+  late final GeneratedColumn<String> sourcePath = GeneratedColumn<String>(
+    'source_path',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _destPathMeta = const VerificationMeta(
+    'destPath',
+  );
+  @override
+  late final GeneratedColumn<String> destPath = GeneratedColumn<String>(
+    'dest_path',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<String> createdAt = GeneratedColumn<String>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    runId,
+    profileId,
+    operation,
+    sourcePath,
+    destPath,
+    reason,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'failed_file_entries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<FailedFileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('run_id')) {
+      context.handle(
+        _runIdMeta,
+        runId.isAcceptableOrUnknown(data['run_id']!, _runIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_runIdMeta);
+    }
+    if (data.containsKey('profile_id')) {
+      context.handle(
+        _profileIdMeta,
+        profileId.isAcceptableOrUnknown(data['profile_id']!, _profileIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_profileIdMeta);
+    }
+    if (data.containsKey('operation')) {
+      context.handle(
+        _operationMeta,
+        operation.isAcceptableOrUnknown(data['operation']!, _operationMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_operationMeta);
+    }
+    if (data.containsKey('source_path')) {
+      context.handle(
+        _sourcePathMeta,
+        sourcePath.isAcceptableOrUnknown(data['source_path']!, _sourcePathMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourcePathMeta);
+    }
+    if (data.containsKey('dest_path')) {
+      context.handle(
+        _destPathMeta,
+        destPath.isAcceptableOrUnknown(data['dest_path']!, _destPathMeta),
+      );
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reasonMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  FailedFileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return FailedFileRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      runId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}run_id'],
+      )!,
+      profileId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}profile_id'],
+      )!,
+      operation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}operation'],
+      )!,
+      sourcePath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_path'],
+      )!,
+      destPath: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}dest_path'],
+      ),
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $FailedFileEntriesTable createAlias(String alias) {
+    return $FailedFileEntriesTable(attachedDatabase, alias);
+  }
+}
+
+class FailedFileRow extends DataClass implements Insertable<FailedFileRow> {
+  final String id;
+  final String runId;
+  final String profileId;
+  final String operation;
+  final String sourcePath;
+  final String? destPath;
+  final String reason;
+  final String createdAt;
+  const FailedFileRow({
+    required this.id,
+    required this.runId,
+    required this.profileId,
+    required this.operation,
+    required this.sourcePath,
+    this.destPath,
+    required this.reason,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['run_id'] = Variable<String>(runId);
+    map['profile_id'] = Variable<String>(profileId);
+    map['operation'] = Variable<String>(operation);
+    map['source_path'] = Variable<String>(sourcePath);
+    if (!nullToAbsent || destPath != null) {
+      map['dest_path'] = Variable<String>(destPath);
+    }
+    map['reason'] = Variable<String>(reason);
+    map['created_at'] = Variable<String>(createdAt);
+    return map;
+  }
+
+  FailedFileEntriesCompanion toCompanion(bool nullToAbsent) {
+    return FailedFileEntriesCompanion(
+      id: Value(id),
+      runId: Value(runId),
+      profileId: Value(profileId),
+      operation: Value(operation),
+      sourcePath: Value(sourcePath),
+      destPath: destPath == null && nullToAbsent
+          ? const Value.absent()
+          : Value(destPath),
+      reason: Value(reason),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory FailedFileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return FailedFileRow(
+      id: serializer.fromJson<String>(json['id']),
+      runId: serializer.fromJson<String>(json['runId']),
+      profileId: serializer.fromJson<String>(json['profileId']),
+      operation: serializer.fromJson<String>(json['operation']),
+      sourcePath: serializer.fromJson<String>(json['sourcePath']),
+      destPath: serializer.fromJson<String?>(json['destPath']),
+      reason: serializer.fromJson<String>(json['reason']),
+      createdAt: serializer.fromJson<String>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'runId': serializer.toJson<String>(runId),
+      'profileId': serializer.toJson<String>(profileId),
+      'operation': serializer.toJson<String>(operation),
+      'sourcePath': serializer.toJson<String>(sourcePath),
+      'destPath': serializer.toJson<String?>(destPath),
+      'reason': serializer.toJson<String>(reason),
+      'createdAt': serializer.toJson<String>(createdAt),
+    };
+  }
+
+  FailedFileRow copyWith({
+    String? id,
+    String? runId,
+    String? profileId,
+    String? operation,
+    String? sourcePath,
+    Value<String?> destPath = const Value.absent(),
+    String? reason,
+    String? createdAt,
+  }) => FailedFileRow(
+    id: id ?? this.id,
+    runId: runId ?? this.runId,
+    profileId: profileId ?? this.profileId,
+    operation: operation ?? this.operation,
+    sourcePath: sourcePath ?? this.sourcePath,
+    destPath: destPath.present ? destPath.value : this.destPath,
+    reason: reason ?? this.reason,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  FailedFileRow copyWithCompanion(FailedFileEntriesCompanion data) {
+    return FailedFileRow(
+      id: data.id.present ? data.id.value : this.id,
+      runId: data.runId.present ? data.runId.value : this.runId,
+      profileId: data.profileId.present ? data.profileId.value : this.profileId,
+      operation: data.operation.present ? data.operation.value : this.operation,
+      sourcePath: data.sourcePath.present
+          ? data.sourcePath.value
+          : this.sourcePath,
+      destPath: data.destPath.present ? data.destPath.value : this.destPath,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FailedFileRow(')
+          ..write('id: $id, ')
+          ..write('runId: $runId, ')
+          ..write('profileId: $profileId, ')
+          ..write('operation: $operation, ')
+          ..write('sourcePath: $sourcePath, ')
+          ..write('destPath: $destPath, ')
+          ..write('reason: $reason, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    runId,
+    profileId,
+    operation,
+    sourcePath,
+    destPath,
+    reason,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is FailedFileRow &&
+          other.id == this.id &&
+          other.runId == this.runId &&
+          other.profileId == this.profileId &&
+          other.operation == this.operation &&
+          other.sourcePath == this.sourcePath &&
+          other.destPath == this.destPath &&
+          other.reason == this.reason &&
+          other.createdAt == this.createdAt);
+}
+
+class FailedFileEntriesCompanion extends UpdateCompanion<FailedFileRow> {
+  final Value<String> id;
+  final Value<String> runId;
+  final Value<String> profileId;
+  final Value<String> operation;
+  final Value<String> sourcePath;
+  final Value<String?> destPath;
+  final Value<String> reason;
+  final Value<String> createdAt;
+  final Value<int> rowid;
+  const FailedFileEntriesCompanion({
+    this.id = const Value.absent(),
+    this.runId = const Value.absent(),
+    this.profileId = const Value.absent(),
+    this.operation = const Value.absent(),
+    this.sourcePath = const Value.absent(),
+    this.destPath = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  FailedFileEntriesCompanion.insert({
+    required String id,
+    required String runId,
+    required String profileId,
+    required String operation,
+    required String sourcePath,
+    this.destPath = const Value.absent(),
+    required String reason,
+    required String createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       runId = Value(runId),
+       profileId = Value(profileId),
+       operation = Value(operation),
+       sourcePath = Value(sourcePath),
+       reason = Value(reason),
+       createdAt = Value(createdAt);
+  static Insertable<FailedFileRow> custom({
+    Expression<String>? id,
+    Expression<String>? runId,
+    Expression<String>? profileId,
+    Expression<String>? operation,
+    Expression<String>? sourcePath,
+    Expression<String>? destPath,
+    Expression<String>? reason,
+    Expression<String>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (runId != null) 'run_id': runId,
+      if (profileId != null) 'profile_id': profileId,
+      if (operation != null) 'operation': operation,
+      if (sourcePath != null) 'source_path': sourcePath,
+      if (destPath != null) 'dest_path': destPath,
+      if (reason != null) 'reason': reason,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  FailedFileEntriesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? runId,
+    Value<String>? profileId,
+    Value<String>? operation,
+    Value<String>? sourcePath,
+    Value<String?>? destPath,
+    Value<String>? reason,
+    Value<String>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return FailedFileEntriesCompanion(
+      id: id ?? this.id,
+      runId: runId ?? this.runId,
+      profileId: profileId ?? this.profileId,
+      operation: operation ?? this.operation,
+      sourcePath: sourcePath ?? this.sourcePath,
+      destPath: destPath ?? this.destPath,
+      reason: reason ?? this.reason,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (runId.present) {
+      map['run_id'] = Variable<String>(runId.value);
+    }
+    if (profileId.present) {
+      map['profile_id'] = Variable<String>(profileId.value);
+    }
+    if (operation.present) {
+      map['operation'] = Variable<String>(operation.value);
+    }
+    if (sourcePath.present) {
+      map['source_path'] = Variable<String>(sourcePath.value);
+    }
+    if (destPath.present) {
+      map['dest_path'] = Variable<String>(destPath.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<String>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('FailedFileEntriesCompanion(')
+          ..write('id: $id, ')
+          ..write('runId: $runId, ')
+          ..write('profileId: $profileId, ')
+          ..write('operation: $operation, ')
+          ..write('sourcePath: $sourcePath, ')
+          ..write('destPath: $destPath, ')
+          ..write('reason: $reason, ')
+          ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1737,6 +2933,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $GlobalSettingsTable globalSettings = $GlobalSettingsTable(this);
   late final $RunHistoryEntriesTable runHistoryEntries =
       $RunHistoryEntriesTable(this);
+  late final $PipelinesTable pipelines = $PipelinesTable(this);
+  late final $FailedFileEntriesTable failedFileEntries =
+      $FailedFileEntriesTable(this);
   late final Index idxRunHistoryProfile = Index(
     'idx_run_history_profile',
     'CREATE INDEX idx_run_history_profile ON run_history (profile_id)',
@@ -1749,6 +2948,18 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     'idx_run_history_start_time',
     'CREATE INDEX idx_run_history_start_time ON run_history (start_time)',
   );
+  late final Index idxPipelinesProfile = Index(
+    'idx_pipelines_profile',
+    'CREATE INDEX idx_pipelines_profile ON pipelines (profile_id)',
+  );
+  late final Index idxFailedFilesRun = Index(
+    'idx_failed_files_run',
+    'CREATE INDEX idx_failed_files_run ON failed_file_entries (run_id)',
+  );
+  late final Index idxFailedFilesProfile = Index(
+    'idx_failed_files_profile',
+    'CREATE INDEX idx_failed_files_profile ON failed_file_entries (profile_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1758,9 +2969,14 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     profileConfigs,
     globalSettings,
     runHistoryEntries,
+    pipelines,
+    failedFileEntries,
     idxRunHistoryProfile,
     idxRunHistoryOperation,
     idxRunHistoryStartTime,
+    idxPipelinesProfile,
+    idxFailedFilesRun,
+    idxFailedFilesProfile,
   ];
 }
 
@@ -2377,6 +3593,8 @@ typedef $$RunHistoryEntriesTableCreateCompanionBuilder =
       Value<String?> configSummary,
       Value<String?> sourcePath,
       Value<String?> destPath,
+      Value<int?> bytesProcessed,
+      Value<int?> avgBytesPerSec,
       Value<int> rowid,
     });
 typedef $$RunHistoryEntriesTableUpdateCompanionBuilder =
@@ -2393,6 +3611,8 @@ typedef $$RunHistoryEntriesTableUpdateCompanionBuilder =
       Value<String?> configSummary,
       Value<String?> sourcePath,
       Value<String?> destPath,
+      Value<int?> bytesProcessed,
+      Value<int?> avgBytesPerSec,
       Value<int> rowid,
     });
 
@@ -2462,6 +3682,16 @@ class $$RunHistoryEntriesTableFilterComposer
 
   ColumnFilters<String> get destPath => $composableBuilder(
     column: $table.destPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get bytesProcessed => $composableBuilder(
+    column: $table.bytesProcessed,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get avgBytesPerSec => $composableBuilder(
+    column: $table.avgBytesPerSec,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -2534,6 +3764,16 @@ class $$RunHistoryEntriesTableOrderingComposer
     column: $table.destPath,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get bytesProcessed => $composableBuilder(
+    column: $table.bytesProcessed,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get avgBytesPerSec => $composableBuilder(
+    column: $table.avgBytesPerSec,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$RunHistoryEntriesTableAnnotationComposer
@@ -2588,6 +3828,16 @@ class $$RunHistoryEntriesTableAnnotationComposer
 
   GeneratedColumn<String> get destPath =>
       $composableBuilder(column: $table.destPath, builder: (column) => column);
+
+  GeneratedColumn<int> get bytesProcessed => $composableBuilder(
+    column: $table.bytesProcessed,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get avgBytesPerSec => $composableBuilder(
+    column: $table.avgBytesPerSec,
+    builder: (column) => column,
+  );
 }
 
 class $$RunHistoryEntriesTableTableManager
@@ -2642,6 +3892,8 @@ class $$RunHistoryEntriesTableTableManager
                 Value<String?> configSummary = const Value.absent(),
                 Value<String?> sourcePath = const Value.absent(),
                 Value<String?> destPath = const Value.absent(),
+                Value<int?> bytesProcessed = const Value.absent(),
+                Value<int?> avgBytesPerSec = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RunHistoryEntriesCompanion(
                 id: id,
@@ -2656,6 +3908,8 @@ class $$RunHistoryEntriesTableTableManager
                 configSummary: configSummary,
                 sourcePath: sourcePath,
                 destPath: destPath,
+                bytesProcessed: bytesProcessed,
+                avgBytesPerSec: avgBytesPerSec,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2672,6 +3926,8 @@ class $$RunHistoryEntriesTableTableManager
                 Value<String?> configSummary = const Value.absent(),
                 Value<String?> sourcePath = const Value.absent(),
                 Value<String?> destPath = const Value.absent(),
+                Value<int?> bytesProcessed = const Value.absent(),
+                Value<int?> avgBytesPerSec = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => RunHistoryEntriesCompanion.insert(
                 id: id,
@@ -2686,6 +3942,8 @@ class $$RunHistoryEntriesTableTableManager
                 configSummary: configSummary,
                 sourcePath: sourcePath,
                 destPath: destPath,
+                bytesProcessed: bytesProcessed,
+                avgBytesPerSec: avgBytesPerSec,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2722,6 +3980,572 @@ typedef $$RunHistoryEntriesTableProcessedTableManager =
       RunHistoryRow,
       PrefetchHooks Function()
     >;
+typedef $$PipelinesTableCreateCompanionBuilder =
+    PipelinesCompanion Function({
+      required String id,
+      required String profileId,
+      required String name,
+      Value<String?> description,
+      required String stepsJson,
+      Value<String?> scheduleJson,
+      Value<bool> isEnabled,
+      Value<String?> lastRunAt,
+      Value<String?> updatedAt,
+      Value<int> rowid,
+    });
+typedef $$PipelinesTableUpdateCompanionBuilder =
+    PipelinesCompanion Function({
+      Value<String> id,
+      Value<String> profileId,
+      Value<String> name,
+      Value<String?> description,
+      Value<String> stepsJson,
+      Value<String?> scheduleJson,
+      Value<bool> isEnabled,
+      Value<String?> lastRunAt,
+      Value<String?> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$PipelinesTableFilterComposer
+    extends Composer<_$AppDatabase, $PipelinesTable> {
+  $$PipelinesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get stepsJson => $composableBuilder(
+    column: $table.stepsJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get scheduleJson => $composableBuilder(
+    column: $table.scheduleJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastRunAt => $composableBuilder(
+    column: $table.lastRunAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PipelinesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PipelinesTable> {
+  $$PipelinesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get stepsJson => $composableBuilder(
+    column: $table.stepsJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get scheduleJson => $composableBuilder(
+    column: $table.scheduleJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isEnabled => $composableBuilder(
+    column: $table.isEnabled,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastRunAt => $composableBuilder(
+    column: $table.lastRunAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PipelinesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PipelinesTable> {
+  $$PipelinesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get profileId =>
+      $composableBuilder(column: $table.profileId, builder: (column) => column);
+
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get description => $composableBuilder(
+    column: $table.description,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get stepsJson =>
+      $composableBuilder(column: $table.stepsJson, builder: (column) => column);
+
+  GeneratedColumn<String> get scheduleJson => $composableBuilder(
+    column: $table.scheduleJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get isEnabled =>
+      $composableBuilder(column: $table.isEnabled, builder: (column) => column);
+
+  GeneratedColumn<String> get lastRunAt =>
+      $composableBuilder(column: $table.lastRunAt, builder: (column) => column);
+
+  GeneratedColumn<String> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$PipelinesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $PipelinesTable,
+          PipelineRow,
+          $$PipelinesTableFilterComposer,
+          $$PipelinesTableOrderingComposer,
+          $$PipelinesTableAnnotationComposer,
+          $$PipelinesTableCreateCompanionBuilder,
+          $$PipelinesTableUpdateCompanionBuilder,
+          (
+            PipelineRow,
+            BaseReferences<_$AppDatabase, $PipelinesTable, PipelineRow>,
+          ),
+          PipelineRow,
+          PrefetchHooks Function()
+        > {
+  $$PipelinesTableTableManager(_$AppDatabase db, $PipelinesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PipelinesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PipelinesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PipelinesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> profileId = const Value.absent(),
+                Value<String> name = const Value.absent(),
+                Value<String?> description = const Value.absent(),
+                Value<String> stepsJson = const Value.absent(),
+                Value<String?> scheduleJson = const Value.absent(),
+                Value<bool> isEnabled = const Value.absent(),
+                Value<String?> lastRunAt = const Value.absent(),
+                Value<String?> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PipelinesCompanion(
+                id: id,
+                profileId: profileId,
+                name: name,
+                description: description,
+                stepsJson: stepsJson,
+                scheduleJson: scheduleJson,
+                isEnabled: isEnabled,
+                lastRunAt: lastRunAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String profileId,
+                required String name,
+                Value<String?> description = const Value.absent(),
+                required String stepsJson,
+                Value<String?> scheduleJson = const Value.absent(),
+                Value<bool> isEnabled = const Value.absent(),
+                Value<String?> lastRunAt = const Value.absent(),
+                Value<String?> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PipelinesCompanion.insert(
+                id: id,
+                profileId: profileId,
+                name: name,
+                description: description,
+                stepsJson: stepsJson,
+                scheduleJson: scheduleJson,
+                isEnabled: isEnabled,
+                lastRunAt: lastRunAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PipelinesTable, PipelineRow>(table),
+                  BaseReferences<_$AppDatabase, $PipelinesTable, PipelineRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PipelinesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $PipelinesTable,
+      PipelineRow,
+      $$PipelinesTableFilterComposer,
+      $$PipelinesTableOrderingComposer,
+      $$PipelinesTableAnnotationComposer,
+      $$PipelinesTableCreateCompanionBuilder,
+      $$PipelinesTableUpdateCompanionBuilder,
+      (
+        PipelineRow,
+        BaseReferences<_$AppDatabase, $PipelinesTable, PipelineRow>,
+      ),
+      PipelineRow,
+      PrefetchHooks Function()
+    >;
+typedef $$FailedFileEntriesTableCreateCompanionBuilder =
+    FailedFileEntriesCompanion Function({
+      required String id,
+      required String runId,
+      required String profileId,
+      required String operation,
+      required String sourcePath,
+      Value<String?> destPath,
+      required String reason,
+      required String createdAt,
+      Value<int> rowid,
+    });
+typedef $$FailedFileEntriesTableUpdateCompanionBuilder =
+    FailedFileEntriesCompanion Function({
+      Value<String> id,
+      Value<String> runId,
+      Value<String> profileId,
+      Value<String> operation,
+      Value<String> sourcePath,
+      Value<String?> destPath,
+      Value<String> reason,
+      Value<String> createdAt,
+      Value<int> rowid,
+    });
+
+class $$FailedFileEntriesTableFilterComposer
+    extends Composer<_$AppDatabase, $FailedFileEntriesTable> {
+  $$FailedFileEntriesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get runId => $composableBuilder(
+    column: $table.runId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get operation => $composableBuilder(
+    column: $table.operation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourcePath => $composableBuilder(
+    column: $table.sourcePath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get destPath => $composableBuilder(
+    column: $table.destPath,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$FailedFileEntriesTableOrderingComposer
+    extends Composer<_$AppDatabase, $FailedFileEntriesTable> {
+  $$FailedFileEntriesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get runId => $composableBuilder(
+    column: $table.runId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get profileId => $composableBuilder(
+    column: $table.profileId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get operation => $composableBuilder(
+    column: $table.operation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourcePath => $composableBuilder(
+    column: $table.sourcePath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get destPath => $composableBuilder(
+    column: $table.destPath,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$FailedFileEntriesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $FailedFileEntriesTable> {
+  $$FailedFileEntriesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get runId =>
+      $composableBuilder(column: $table.runId, builder: (column) => column);
+
+  GeneratedColumn<String> get profileId =>
+      $composableBuilder(column: $table.profileId, builder: (column) => column);
+
+  GeneratedColumn<String> get operation =>
+      $composableBuilder(column: $table.operation, builder: (column) => column);
+
+  GeneratedColumn<String> get sourcePath => $composableBuilder(
+    column: $table.sourcePath,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get destPath =>
+      $composableBuilder(column: $table.destPath, builder: (column) => column);
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$FailedFileEntriesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $FailedFileEntriesTable,
+          FailedFileRow,
+          $$FailedFileEntriesTableFilterComposer,
+          $$FailedFileEntriesTableOrderingComposer,
+          $$FailedFileEntriesTableAnnotationComposer,
+          $$FailedFileEntriesTableCreateCompanionBuilder,
+          $$FailedFileEntriesTableUpdateCompanionBuilder,
+          (
+            FailedFileRow,
+            BaseReferences<
+              _$AppDatabase,
+              $FailedFileEntriesTable,
+              FailedFileRow
+            >,
+          ),
+          FailedFileRow,
+          PrefetchHooks Function()
+        > {
+  $$FailedFileEntriesTableTableManager(
+    _$AppDatabase db,
+    $FailedFileEntriesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$FailedFileEntriesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$FailedFileEntriesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$FailedFileEntriesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> runId = const Value.absent(),
+                Value<String> profileId = const Value.absent(),
+                Value<String> operation = const Value.absent(),
+                Value<String> sourcePath = const Value.absent(),
+                Value<String?> destPath = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<String> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => FailedFileEntriesCompanion(
+                id: id,
+                runId: runId,
+                profileId: profileId,
+                operation: operation,
+                sourcePath: sourcePath,
+                destPath: destPath,
+                reason: reason,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String runId,
+                required String profileId,
+                required String operation,
+                required String sourcePath,
+                Value<String?> destPath = const Value.absent(),
+                required String reason,
+                required String createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => FailedFileEntriesCompanion.insert(
+                id: id,
+                runId: runId,
+                profileId: profileId,
+                operation: operation,
+                sourcePath: sourcePath,
+                destPath: destPath,
+                reason: reason,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$FailedFileEntriesTable, FailedFileRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $FailedFileEntriesTable,
+                    FailedFileRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$FailedFileEntriesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $FailedFileEntriesTable,
+      FailedFileRow,
+      $$FailedFileEntriesTableFilterComposer,
+      $$FailedFileEntriesTableOrderingComposer,
+      $$FailedFileEntriesTableAnnotationComposer,
+      $$FailedFileEntriesTableCreateCompanionBuilder,
+      $$FailedFileEntriesTableUpdateCompanionBuilder,
+      (
+        FailedFileRow,
+        BaseReferences<_$AppDatabase, $FailedFileEntriesTable, FailedFileRow>,
+      ),
+      FailedFileRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2734,4 +4558,8 @@ class $AppDatabaseManager {
       $$GlobalSettingsTableTableManager(_db, _db.globalSettings);
   $$RunHistoryEntriesTableTableManager get runHistoryEntries =>
       $$RunHistoryEntriesTableTableManager(_db, _db.runHistoryEntries);
+  $$PipelinesTableTableManager get pipelines =>
+      $$PipelinesTableTableManager(_db, _db.pipelines);
+  $$FailedFileEntriesTableTableManager get failedFileEntries =>
+      $$FailedFileEntriesTableTableManager(_db, _db.failedFileEntries);
 }

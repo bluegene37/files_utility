@@ -272,3 +272,184 @@ external void ftpScanDestroy(Pointer<Void> job);
   assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
 )
 external int nativeFileCreationMs(Pointer<Utf8> path);
+
+// Gene - Dec, 28, 2026: Add v2 FFI bindings for disk preflight, file hashing, quarantine restore/purge, duplicate scanner, and unified engine_v2.
+@Native<Int64 Function(Pointer<Utf8>)>(
+  symbol: 'native_disk_free_bytes',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external int nativeDiskFreeBytes(Pointer<Utf8> path);
+
+@Native<Pointer<Utf8> Function(Pointer<Utf8>, Uint8)>(
+  symbol: 'native_hash_file',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Utf8> nativeHashFile(Pointer<Utf8> path, int mode);
+
+@Native<Pointer<Utf8> Function(Pointer<Utf8>, Uint8)>(
+  symbol: 'quarantine_restore_run',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Utf8> quarantineRestoreRun(
+  Pointer<Utf8> manifestPath,
+  int overwrite,
+);
+
+@Native<Pointer<Utf8> Function(Pointer<Utf8>)>(
+  symbol: 'quarantine_purge_run',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Utf8> quarantinePurgeRun(Pointer<Utf8> runDir);
+
+final class DuplicateConfigC extends Struct {
+  external Pointer<Utf8> rootsSerialized;
+
+  @Uint64()
+  external int minSizeBytes;
+
+  @Uint64()
+  external int maxSizeBytes;
+
+  external Pointer<Utf8> includePatterns;
+  external Pointer<Utf8> excludePatterns;
+
+  @Uint32()
+  external int includeMask;
+
+  @Uint8()
+  external int includeEmptyFiles;
+
+  @Uint32()
+  external int workerCount;
+}
+
+@Native<Pointer<Void> Function(Pointer<DuplicateConfigC>)>(
+  symbol: 'duplicate_engine_start',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Void> duplicateEngineStart(Pointer<DuplicateConfigC> cfg);
+
+@Native<Pointer<Utf8> Function(Pointer<Void>)>(
+  symbol: 'duplicate_engine_poll',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Utf8> duplicateEnginePoll(Pointer<Void> job);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'duplicate_engine_stop',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void duplicateEngineStop(Pointer<Void> job);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'duplicate_engine_destroy',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void duplicateEngineDestroy(Pointer<Void> job);
+
+final class EngineOptionsV2C extends Struct {
+  @Uint8()
+  external int dryRun;
+
+  @Uint8()
+  external int conflictPolicy;
+
+  @Uint8()
+  external int verifyMode;
+
+  @Uint64()
+  external int maxBytesPerSec;
+
+  @Uint64()
+  external int minSizeBytes;
+
+  @Uint64()
+  external int maxSizeBytes;
+
+  external Pointer<Utf8> includePatterns;
+  external Pointer<Utf8> excludePatterns;
+
+  @Uint32()
+  external int categoryMask;
+
+  @Uint32()
+  external int workerCount;
+
+  external Pointer<Utf8> quarantineDir;
+  external Pointer<Utf8> runId;
+}
+
+@Native<
+  Pointer<Void> Function(Pointer<TransferConfigC>, Pointer<EngineOptionsV2C>)
+>(
+  symbol: 'transfer_engine_start_v2',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Void> transferEngineStartV2(
+  Pointer<TransferConfigC> cfg,
+  Pointer<EngineOptionsV2C> opts,
+);
+
+@Native<
+  Pointer<Void> Function(Pointer<CopyConfigC>, Pointer<EngineOptionsV2C>)
+>(
+  symbol: 'copy_engine_start_v2',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Void> copyEngineStartV2(
+  Pointer<CopyConfigC> cfg,
+  Pointer<EngineOptionsV2C> opts,
+);
+
+@Native<
+  Pointer<Void> Function(Pointer<DeleteConfigC>, Pointer<EngineOptionsV2C>)
+>(
+  symbol: 'delete_engine_start_v2',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Void> deleteEngineStartV2(
+  Pointer<DeleteConfigC> cfg,
+  Pointer<EngineOptionsV2C> opts,
+);
+
+@Native<
+  Pointer<Void> Function(Uint8, Pointer<Utf8>, Pointer<EngineOptionsV2C>)
+>(
+  symbol: 'engine_v2_start_retry_list',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Void> engineV2StartRetryList(
+  int opCode,
+  Pointer<Utf8> pairsSerialized,
+  Pointer<EngineOptionsV2C> opts,
+);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'engine_v2_pause',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void engineV2Pause(Pointer<Void> job);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'engine_v2_resume',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void engineV2Resume(Pointer<Void> job);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'engine_v2_stop',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void engineV2Stop(Pointer<Void> job);
+
+@Native<Pointer<Utf8> Function(Pointer<Void>)>(
+  symbol: 'engine_v2_poll',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external Pointer<Utf8> engineV2Poll(Pointer<Void> job);
+
+@Native<Void Function(Pointer<Void>)>(
+  symbol: 'engine_v2_destroy',
+  assetId: 'package:files_utility/services/rust_transfer_bindings.dart',
+)
+external void engineV2Destroy(Pointer<Void> job);

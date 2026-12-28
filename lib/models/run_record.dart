@@ -2,7 +2,10 @@ class RunRecord {
   final String id;
   // final String operation; // 'Transfer', 'Copy', 'Delete', 'Count'
   // Gene - Nov, 21, 2026: Document 'FTP' as a supported RunRecord operation type
-  final String operation; // 'Transfer', 'Copy', 'Delete', 'Count', 'FTP'
+  // final String operation; // 'Transfer', 'Copy', 'Delete', 'Count', 'FTP'
+  // Gene - Dec, 28, 2026: Add Pipeline/Duplicates operation types and byte throughput metrics.
+  final String
+  operation; // 'Transfer', 'Copy', 'Delete', 'Count', 'FTP', 'Pipeline', 'Duplicates'
   final DateTime startTime;
   final DateTime endTime;
   final int filesProcessed;
@@ -12,6 +15,8 @@ class RunRecord {
   final String configSummary;
   final String? sourcePath;
   final String? destPath;
+  final int? bytesProcessed;
+  final int? avgBytesPerSec;
 
   RunRecord({
     required this.id,
@@ -25,6 +30,8 @@ class RunRecord {
     required this.configSummary,
     this.sourcePath,
     this.destPath,
+    this.bytesProcessed,
+    this.avgBytesPerSec,
   });
 
   Duration get duration => endTime.difference(startTime);
@@ -42,6 +49,8 @@ class RunRecord {
       'configSummary': configSummary,
       if (sourcePath != null) 'sourcePath': sourcePath,
       if (destPath != null) 'destPath': destPath,
+      if (bytesProcessed != null) 'bytesProcessed': bytesProcessed,
+      if (avgBytesPerSec != null) 'avgBytesPerSec': avgBytesPerSec,
     };
   }
 
@@ -58,6 +67,8 @@ class RunRecord {
       configSummary: json['configSummary'] as String? ?? '',
       sourcePath: json['sourcePath'] as String?,
       destPath: json['destPath'] as String?,
+      bytesProcessed: (json['bytesProcessed'] as num?)?.toInt(),
+      avgBytesPerSec: (json['avgBytesPerSec'] as num?)?.toInt(),
     );
   }
 }

@@ -1,8 +1,10 @@
 // Gene - Nov, 21, 2026: FTP/FTPS/FTPES/SFTP client abstraction and ftpconnect adapter.
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:ftpconnect/ftpconnect.dart';
 import 'package:path/path.dart' as p;
 import 'credential_obfuscator.dart';
+import 'ssh_host_key_verifier.dart';
 
 enum FtpProtocol {
   ftp(
@@ -87,6 +89,11 @@ class FtpConnectionConfig {
   final FtpProtocol protocol;
   final FtpTransferMode transferMode;
   final int timeoutSeconds;
+  // Gene - Dec, 28, 2026: Add SFTP private key auth and pinned SHA-256 host-key verification options.
+  final String? privateKeyPath;
+  final String? privateKeyPassphrase;
+  final String? pinnedHostKeyFingerprint;
+  final void Function(String fingerprint)? onHostKeyPinned;
 
   const FtpConnectionConfig({
     required this.host,
@@ -96,6 +103,10 @@ class FtpConnectionConfig {
     this.protocol = FtpProtocol.ftp,
     this.transferMode = FtpTransferMode.passive,
     this.timeoutSeconds = 30,
+    this.privateKeyPath,
+    this.privateKeyPassphrase,
+    this.pinnedHostKeyFingerprint,
+    this.onHostKeyPinned,
   });
 
   /// Formats a sanitized endpoint URI for UI, FileLogger, and RunRecord without credentials.
@@ -180,13 +191,39 @@ class FtpConnectAdapter implements FtpClientAdapter {
   static FileTransferClient _createClient(FtpConnectionConfig config) {
     final timeout = config.timeoutSeconds.clamp(5, 600);
     if (config.protocol == FtpProtocol.sftp) {
+      // Gene - Dec, 28, 2026: Support PEM/OpenSSH private key file auth and SHA-256 host-key verification.
+      String? privateKeyContent;
+      final keyPath = config.privateKeyPath?.trim() ?? '';
+      if (keyPath.isNotEmpty) {
+        final keyFile = File(keyPath);
+        if (!keyFile.existsSync()) {
+          throw Exception('SFTP private key file not found: $keyPath');
+        }
+        privateKeyContent = keyFile.readAsStringSync();
+      }
+      final pinned = config.pinnedHostKeyFingerprint?.trim();
+      final bool hasHostKeyPolicy =
+          (pinned != null && pinned.isNotEmpty) ||
+          config.onHostKeyPinned != null;
+
       return SFTPConnect(
         config.host.trim(),
         port: config.port,
         user: config.username.trim().isEmpty
             ? 'anonymous'
             : config.username.trim(),
-        pass: config.password,
+        pass: privateKeyContent != null
+            ? (config.privateKeyPassphrase ?? '')
+            : config.password,
+        privateKey: privateKeyContent,
+        onVerifyHostKey: hasHostKeyPolicy
+            ? (String type, Uint8List fingerprintBytes) =>
+                  SshHostKeyVerifier.verify(
+                    hostKeyBytes: fingerprintBytes,
+                    pinnedFingerprint: pinned,
+                    onPinDiscovered: config.onHostKeyPinned,
+                  )
+            : null,
         timeout: timeout,
       );
     }

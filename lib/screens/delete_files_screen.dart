@@ -8,6 +8,11 @@ import '../widgets/history_dialog.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/help_shortcut_wrapper.dart';
 import '../services/window_service.dart';
+// Gene - Dec, 28, 2026: Add Dry Run simulation and Quarantine Manager actions to DeleteFilesScreen.
+import '../services/quarantine_service.dart';
+import '../services/rust_v2_engine.dart';
+import '../widgets/quarantine_manager_dialog.dart';
+import '../widgets/v2_dry_run_action.dart';
 
 class DeleteFilesScreen extends StatelessWidget {
   const DeleteFilesScreen({super.key});
@@ -445,6 +450,76 @@ class DeleteFilesScreen extends StatelessWidget {
             ),
           ),
           const Spacer(),
+          // Gene - Dec, 28, 2026: Add Dry Run preview and Quarantine Manager buttons to Delete app bar.
+          Builder(
+            builder: (ctx) {
+              final p = Provider.of<DeleteFilesProvider>(ctx);
+              final monthNums = p.validMonths
+                  .map((m) => p.allMonths.indexOf(m) + 1)
+                  .where((n) => n >= 1 && n <= 12)
+                  .toList();
+              final canDryRun =
+                  !p.isProcessing &&
+                  (p.targetPath?.trim().isNotEmpty ?? false) &&
+                  monthNums.isNotEmpty;
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('delete_quarantine_manager_btn'),
+                    onPressed: () => QuarantineManagerDialog.show(
+                      ctx,
+                      extraRoots: (p.targetPath?.trim().isNotEmpty ?? false)
+                          ? [
+                              QuarantineService().defaultQuarantineRoot(
+                                targetDir: p.targetPath,
+                              ),
+                            ]
+                          : const [],
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: BorderSide(
+                        color: ctx.warningColor.withValues(alpha: 0.45),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    icon: Icon(
+                      Icons.restore_from_trash_rounded,
+                      size: 15,
+                      color: ctx.warningColor,
+                    ),
+                    label: Text(
+                      'Quarantine',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: ctx.warningColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  V2DryRunActionButton(
+                    operationLabel: 'Delete',
+                    accentColor: ctx.errorColor,
+                    enabled: canDryRun,
+                    startDryRunJob: () => RustV2Job.startDelete(
+                      targetPath: p.targetPath!,
+                      flatEpochRangesMs: buildDeleteEpochRanges([
+                        p.selectedYear,
+                      ], monthNums),
+                      options: dryRunDefaultOptions(),
+                    ),
+                    onProceed: () => _showDeleteConfirmation(ctx, p),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(width: 8),
           const HelpManualButton(topicId: 'delete_files'),
           const SizedBox(width: 4),
           const ThemeToggleButton(),

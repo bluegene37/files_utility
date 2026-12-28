@@ -1,5 +1,6 @@
 // Gene - Dec, 3, 2026: Reusable schedule row for Windows Server incoming-traffic idle gating.
-import 'dart:io';
+// Gene - Dec, 28, 2026: Remove unused dart:io import after delegating platform check to ServerActivitySampler.
+// import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -34,7 +35,10 @@ class ServerIdleScheduleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final platformSupported = isPlatformSupported ?? Platform.isWindows;
+    // Gene - Dec, 28, 2026: Enable server idle controls on macOS and Linux in addition to Windows.
+    // final platformSupported = isPlatformSupported ?? Platform.isWindows;
+    final platformSupported =
+        isPlatformSupported ?? ServerActivitySampler.isCurrentPlatformSupported;
     final clampedMinutes = idleMinutes.clamp(1, 60);
     final minuteOptions = presetMinutes.contains(clampedMinutes)
         ? presetMinutes

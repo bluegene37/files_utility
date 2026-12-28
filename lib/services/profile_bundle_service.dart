@@ -59,6 +59,16 @@ class ProfileBundleService {
     'recent_directories',
   };
 
+  // Gene - Dec, 28, 2026: Also strip webhook URLs and SSH passphrases from exported profile bundles.
+  // static const List<String> _blockedSubstrings = [
+  //   'password',
+  //   'secret',
+  //   'token',
+  //   'credential',
+  //   'api_key',
+  //   'private_key',
+  //   'username',
+  // ];
   static const List<String> _blockedSubstrings = [
     'password',
     'secret',
@@ -66,6 +76,8 @@ class ProfileBundleService {
     'credential',
     'api_key',
     'private_key',
+    'passphrase',
+    'webhook',
     'username',
   ];
 

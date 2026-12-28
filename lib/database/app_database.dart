@@ -60,13 +60,64 @@ class RunHistoryEntries extends Table {
   TextColumn get configSummary => text().nullable()();
   TextColumn get sourcePath => text().nullable()();
   TextColumn get destPath => text().nullable()();
+  // Gene - Dec, 28, 2026: Record byte throughput metrics for v2 runs.
+  IntColumn get bytesProcessed => integer().nullable()();
+  IntColumn get avgBytesPerSec => integer().nullable()();
 
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
 
+// Gene - Dec, 28, 2026: Store per-profile multi-step automation pipelines and failed-file retry records in Drift v3.
+@DataClassName('PipelineRow')
+@TableIndex(name: 'idx_pipelines_profile', columns: {#profileId})
+class Pipelines extends Table {
+  TextColumn get id => text()();
+  TextColumn get profileId => text()();
+  TextColumn get name => text()();
+  TextColumn get description => text().nullable()();
+  TextColumn get stepsJson => text()();
+  TextColumn get scheduleJson => text().nullable()();
+  BoolColumn get isEnabled => boolean().withDefault(const Constant(true))();
+  TextColumn get lastRunAt => text().nullable()();
+  TextColumn get updatedAt => text().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DataClassName('FailedFileRow')
+@TableIndex(name: 'idx_failed_files_run', columns: {#runId})
+@TableIndex(name: 'idx_failed_files_profile', columns: {#profileId})
+class FailedFileEntries extends Table {
+  @override
+  String get tableName => 'failed_file_entries';
+
+  TextColumn get id => text()();
+  TextColumn get runId => text()();
+  TextColumn get profileId => text()();
+  TextColumn get operation => text()();
+  TextColumn get sourcePath => text()();
+  TextColumn get destPath => text().nullable()();
+  TextColumn get reason => text()();
+  TextColumn get createdAt => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+// @DriftDatabase(
+//   tables: [Profiles, ProfileConfigs, GlobalSettings, RunHistoryEntries],
+// )
 @DriftDatabase(
-  tables: [Profiles, ProfileConfigs, GlobalSettings, RunHistoryEntries],
+  tables: [
+    Profiles,
+    ProfileConfigs,
+    GlobalSettings,
+    RunHistoryEntries,
+    Pipelines,
+    FailedFileEntries,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   AppDatabase.fromFile(File file)
@@ -81,8 +132,11 @@ class AppDatabase extends _$AppDatabase {
 
   AppDatabase.forTesting(super.e);
 
+  // @override
+  // int get schemaVersion => 2;
+  // Gene - Dec, 28, 2026: Bump schemaVersion to 3 for Pipelines, FailedFileEntries, and run_history byte metrics.
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -134,6 +188,49 @@ class AppDatabase extends _$AppDatabase {
           'CREATE INDEX IF NOT EXISTS idx_run_history_start_time ON run_history (start_time)',
         );
       }
+      if (from < 3) {
+        final historyCols = await customSelect(
+          'PRAGMA table_info(run_history)',
+        ).get();
+        final existingHistoryCols = historyCols
+            .map((row) => row.read<String>('name'))
+            .toSet();
+        if (!existingHistoryCols.contains('bytes_processed')) {
+          await m.addColumn(
+            runHistoryEntries,
+            runHistoryEntries.bytesProcessed,
+          );
+        }
+        if (!existingHistoryCols.contains('avg_bytes_per_sec')) {
+          await m.addColumn(
+            runHistoryEntries,
+            runHistoryEntries.avgBytesPerSec,
+          );
+        }
+
+        final pipelinesTable = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pipelines'",
+        ).get();
+        if (pipelinesTable.isEmpty) {
+          await m.createTable(pipelines);
+        }
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_pipelines_profile ON pipelines (profile_id)',
+        );
+
+        final failedTable = await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'failed_file_entries'",
+        ).get();
+        if (failedTable.isEmpty) {
+          await m.createTable(failedFileEntries);
+        }
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_failed_files_run ON failed_file_entries (run_id)',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS idx_failed_files_profile ON failed_file_entries (profile_id)',
+        );
+      }
     },
   );
 
@@ -165,6 +262,13 @@ class AppDatabase extends _$AppDatabase {
       await (delete(profiles)..where((t) => t.id.equals(profileId))).go();
       await (delete(
         profileConfigs,
+      )..where((t) => t.profileId.equals(profileId))).go();
+      // Gene - Dec, 28, 2026: Cascade-delete pipelines and failed-file entries tied to the removed profile.
+      await (delete(
+        pipelines,
+      )..where((t) => t.profileId.equals(profileId))).go();
+      await (delete(
+        failedFileEntries,
       )..where((t) => t.profileId.equals(profileId))).go();
     });
   }
@@ -275,5 +379,48 @@ class AppDatabase extends _$AppDatabase {
       query.where((t) => t.operation.equals(operation));
     }
     await query.go();
+  }
+
+  // Gene - Dec, 28, 2026: Pipeline and FailedFileEntries queries for Drift v3.
+
+  Future<List<PipelineRow>> fetchPipelines(String profileId) {
+    return (select(pipelines)
+          ..where((t) => t.profileId.equals(profileId))
+          ..orderBy([(t) => OrderingTerm.asc(t.name)]))
+        .get();
+  }
+
+  Future<void> upsertPipelineRow(PipelinesCompanion entry) async {
+    await into(pipelines).insertOnConflictUpdate(entry);
+  }
+
+  Future<void> deletePipelineRow(String pipelineId) async {
+    await (delete(pipelines)..where((t) => t.id.equals(pipelineId))).go();
+  }
+
+  Future<List<FailedFileRow>> fetchFailedFilesForRun(String runId) {
+    return (select(
+      failedFileEntries,
+    )..where((t) => t.runId.equals(runId))).get();
+  }
+
+  Future<void> replaceFailedFilesForRun(
+    String runId,
+    List<FailedFileEntriesCompanion> entries,
+  ) async {
+    await transaction(() async {
+      await (delete(
+        failedFileEntries,
+      )..where((t) => t.runId.equals(runId))).go();
+      if (entries.isNotEmpty) {
+        await batch((b) {
+          b.insertAllOnConflictUpdate(failedFileEntries, entries);
+        });
+      }
+    });
+  }
+
+  Future<void> deleteFailedFilesForRun(String runId) async {
+    await (delete(failedFileEntries)..where((t) => t.runId.equals(runId))).go();
   }
 }

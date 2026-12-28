@@ -738,5 +738,67 @@ class UserManualData {
               ),
       ],
     ),
+    // Gene - Dec, 28, 2026: Document v2 workbench capabilities (Pipelines, Duplicate Finder, Quarantine, Alerts, Command Palette, Headless CLI).
+    const ManualTopic(
+      id: 'v2_workbench',
+      title: 'v2 Workbench, Pipelines & Duplicates',
+      subtitle:
+          'Multi-step pipelines, SHA-256 duplicate finder, safe quarantine, alerts, and CLI',
+      icon: Icons.auto_awesome_rounded,
+      badge: 'v2.0',
+      keywords: [
+        'pipeline',
+        'workflow',
+        'duplicate',
+        'sha256',
+        'quarantine',
+        'dry run',
+        'webhook',
+        'slack',
+        'teams',
+        'discord',
+        'command palette',
+        'cli',
+        'headless',
+        'audit export',
+      ],
+      sections: [
+        ManualSection(
+          title: 'Multi-Step Automation Pipelines',
+          description:
+              'Chain Count, Copy, Transfer, Delete, and Duplicate Scan into a single repeatable workflow with stop-on-error guards, dry-run overrides, scheduling, and server idle waiting.',
+          steps: [
+            'Open Pipelines from the dashboard strip or Command Palette (Cmd+K / Ctrl+K).',
+            'Click New Pipeline, add steps in order, and choose per-step Dry Run or Stop on Error.',
+            'Run interactively or attach a daily schedule.',
+          ],
+          tags: ['pipeline', 'automation', 'schedule'],
+        ),
+        ManualSection(
+          title: 'Duplicate File Finder (SHA-256)',
+          description:
+              'Scan one or more folders using the 3-stage native Rust scanner (size grouping, fast 4 KB head/tail hash, and full SHA-256 confirmation) to reclaim wasted disk space safely.',
+          steps: [
+            'Add one or more folders and click Scan Duplicates.',
+            'Use Auto-Select (Keep Oldest, Keep Newest, or Keep Shortest Path) to mark copies.',
+            'Leave Safe Quarantine enabled so cleaned duplicates can be restored from Quarantine Manager.',
+          ],
+          tags: ['duplicates', 'sha256', 'quarantine'],
+        ),
+        ManualSection(
+          title: 'Dry-Run Previews, Quarantine Manager & Audit Exports',
+          description:
+              'Simulate operations without writing to disk, recover files staged by Safe Delete from Quarantine Manager, and export run history to CSV or JSON reports from the History dashboard.',
+          shortcuts: ['Cmd+K', 'Ctrl+K', 'F1'],
+          tags: ['dry-run', 'quarantine', 'csv', 'json', 'alerts'],
+        ),
+        ManualSection(
+          title: 'Headless CLI & Webhooks',
+          description:
+              'Run saved profiles or pipelines unattended from cron, systemd, or Windows Task Scheduler using dart run bin/files_utility_cli.dart --op <copy|transfer|count|duplicates|pipeline>, and send completion or error alerts to Slack, Teams, Discord, or OS notifications.',
+          tags: ['cli', 'headless', 'webhooks', 'notifications'],
+        ),
+      ],
+    ),
   ];
 }

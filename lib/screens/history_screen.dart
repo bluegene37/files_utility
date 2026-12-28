@@ -7,6 +7,8 @@ import '../services/local_db_service.dart';
 import '../theme/app_theme.dart';
 import '../models/run_record.dart';
 import '../services/window_service.dart';
+// Gene - Dec, 28, 2026: Support CSV/JSON audit report exports from HistoryScreen.
+import '../services/audit_export_service.dart';
 import '../widgets/theme_toggle_button.dart';
 import '../widgets/help_shortcut_wrapper.dart';
 
@@ -29,6 +31,15 @@ class _HistoryScreenState extends State<HistoryScreen>
   //   'Count',
   // ];
   // Gene - Nov, 21, 2026: Include 'FTP' tab in HistoryScreen operations
+  // final List<String> _operations = [
+  //   'All',
+  //   'Transfer',
+  //   'Copy',
+  //   'Delete',
+  //   'Count',
+  //   'FTP',
+  // ];
+  // Gene - Dec, 28, 2026: Add Pipeline and Duplicates tabs to HistoryScreen.
   final List<String> _operations = [
     'All',
     'Transfer',
@@ -36,6 +47,8 @@ class _HistoryScreenState extends State<HistoryScreen>
     'Delete',
     'Count',
     'FTP',
+    'Pipeline',
+    'Duplicates',
   ];
 
   @override
@@ -147,7 +160,15 @@ class _HistoryScreenState extends State<HistoryScreen>
                                 fontSize: 13,
                               ),
                               tabs: _operations
-                                  .map((op) => Tab(text: '$op History'))
+                                  .map(
+                                    (op) => Tab(
+                                      child: Text(
+                                        op == 'All' ? 'All' : op,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  )
                                   .toList(),
                             ),
                           ),
@@ -192,15 +213,66 @@ class _HistoryScreenState extends State<HistoryScreen>
           const SizedBox(width: 4),
           Icon(Icons.bar_chart_rounded, color: context.primaryAccent, size: 24),
           const SizedBox(width: 10),
-          Text(
-            'History & Analytics Dashboard ($profileName)',
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-              color: context.textPrimary,
+          // Gene - Dec, 28, 2026: Wrap HistoryScreen title in Expanded so export and clear actions fit at 980px width.
+          // Text(
+          //   'History & Analytics Dashboard ($profileName)',
+          //   style: TextStyle(
+          //     fontSize: 20,
+          //     fontWeight: FontWeight.w600,
+          //     color: context.textPrimary,
+          //   ),
+          // ),
+          // const Spacer(),
+          Expanded(
+            child: Text(
+              'History & Analytics ($profileName)',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: context.textPrimary,
+              ),
             ),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
+          // Gene - Dec, 28, 2026: Add CSV and JSON audit report export buttons.
+          OutlinedButton.icon(
+            key: const Key('history_export_csv_button'),
+            onPressed: () => _exportHistory(context, profileName, asCsv: true),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: Icon(
+              Icons.table_chart_outlined,
+              size: 15,
+              color: context.primaryAccent,
+            ),
+            label: Text(
+              'CSV',
+              style: TextStyle(fontSize: 12, color: context.primaryAccent),
+            ),
+          ),
+          const SizedBox(width: 6),
+          OutlinedButton.icon(
+            key: const Key('history_export_json_button'),
+            onPressed: () => _exportHistory(context, profileName, asCsv: false),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              visualDensity: VisualDensity.compact,
+            ),
+            icon: Icon(
+              Icons.data_object_rounded,
+              size: 15,
+              color: context.infoColor,
+            ),
+            label: Text(
+              'JSON',
+              style: TextStyle(fontSize: 12, color: context.infoColor),
+            ),
+          ),
+          const SizedBox(width: 6),
           //           TextButton.icon(
           //             onPressed: () {
           //               final provider = Provider.of<HistoryProvider>(
@@ -570,15 +642,29 @@ class _HistoryScreenState extends State<HistoryScreen>
             children: [
               Icon(icon, color: color, size: 16),
               const SizedBox(width: 6),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: color,
+              // Gene - Dec, 28, 2026: Prevent card header overflow at 980px width by truncating title cleanly.
+              // Text(
+              //   title,
+              //   style: TextStyle(
+              //     fontSize: 13,
+              //     fontWeight: FontWeight.bold,
+              //     color: color,
+              //   ),
+              // ),
+              // const Spacer(),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 4),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -1017,6 +1103,11 @@ class _HistoryScreenState extends State<HistoryScreen>
         return isDark ? AppColors.successDark : AppColors.successLight;
       case 'FTP':
         return isDark ? AppColors.ftpDark : AppColors.ftpLight;
+      // Gene - Dec, 28, 2026: Colors and icons for Pipeline and Duplicates history tabs.
+      case 'Pipeline':
+        return isDark ? AppColors.infoDark : AppColors.infoLight;
+      case 'Duplicates':
+        return isDark ? AppColors.warningDark : AppColors.warningLight;
       default:
         return isDark ? AppColors.textMuted : AppColors.lightTextMuted;
     }
@@ -1034,8 +1125,47 @@ class _HistoryScreenState extends State<HistoryScreen>
         return Icons.analytics;
       case 'FTP':
         return Icons.cloud_upload;
+      case 'Pipeline':
+        return Icons.account_tree_rounded;
+      case 'Duplicates':
+        return Icons.content_copy_rounded;
       default:
         return Icons.help_outline;
+    }
+  }
+
+  Future<void> _exportHistory(
+    BuildContext context,
+    String profileName, {
+    required bool asCsv,
+  }) async {
+    final provider = Provider.of<HistoryProvider>(context, listen: false);
+    final selectedOp = _operations[_tabController.index];
+    final records = selectedOp == 'All'
+        ? provider.records
+        : provider.records.where((r) => r.operation == selectedOp).toList();
+    try {
+      final path = await AuditExportService.exportToDisk(
+        records: records,
+        asCsv: asCsv,
+        profileName: profileName,
+        filterOperation: selectedOp,
+      );
+      if (!context.mounted || path == null) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Exported ${records.length} runs to $path'),
+          backgroundColor: context.successColor,
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Export failed: $e'),
+          backgroundColor: context.errorColor,
+        ),
+      );
     }
   }
 

@@ -6,6 +6,27 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
+// Gene - Dec, 28, 2026: Process-runner abstraction for macOS Keychain and Linux Secret Service.
+class KeyringCommandResult {
+  final int exitCode;
+  final String stdout;
+  final String stderr;
+
+  const KeyringCommandResult({
+    required this.exitCode,
+    required this.stdout,
+    this.stderr = '',
+  });
+}
+
+typedef KeyringCommandRunner =
+    KeyringCommandResult Function(
+      String executable,
+      List<String> args, {
+      String? stdinText,
+    });
 
 final class _DataBlob extends Struct {
   @Uint32()
@@ -64,9 +85,36 @@ class CredentialObfuscator {
 
   static const String _prefix = 'v1:';
   static const String _dpapiPrefix = 'dpapi:v1:';
+  // Gene - Dec, 28, 2026: Prefixes and service ID for native macOS Keychain and Linux Secret Service storage.
+  static const String _keychainPrefix = 'keychain:v1:';
+  static const String _secretServicePrefix = 'secretservice:v1:';
+  static const String _keyringServiceName = 'dev.genexis.filesutility';
   static const int _cryptProtectUiForbidden = 0x1;
   static const int _saltLength = 16;
   static const String _pepper = 'FilesUtility_LocalCredential_2026_v1';
+
+  static KeyringCommandRunner? _testKeyringRunner;
+  static String? _testPlatformOverride;
+
+  @visibleForTesting
+  static void setTestKeyringOverrides({
+    KeyringCommandRunner? runner,
+    String? platform,
+  }) {
+    _testKeyringRunner = runner;
+    _testPlatformOverride = platform;
+  }
+
+  static bool get _isRunningUnderTest =>
+      Platform.environment.containsKey('FLUTTER_TEST');
+
+  static bool get _useMacOsKeychain => _testPlatformOverride != null
+      ? _testPlatformOverride == 'macos'
+      : (Platform.isMacOS && !_isRunningUnderTest);
+
+  static bool get _useLinuxSecretService => _testPlatformOverride != null
+      ? _testPlatformOverride == 'linux'
+      : (Platform.isLinux && !_isRunningUnderTest);
 
   // static String encode(String plainText, {required String profileId}) {
   //   if (plainText.isEmpty) return '';
@@ -106,10 +154,26 @@ class CredentialObfuscator {
   //     return '';
   //   }
   // }
+  // static String encode(String plainText, {required String profileId}) {
+  //   if (plainText.isEmpty) return '';
+  //
+  //   if (Platform.isWindows) {
+  //     final protected = _dpapiProtect(
+  //       utf8.encode(plainText),
+  //       utf8.encode('$_pepper\x1F$profileId'),
+  //     );
+  //     if (protected != null) {
+  //       return '$_dpapiPrefix${base64Encode(protected)}';
+  //     }
+  //   }
+  //
+  //   return _encodeXor(plainText, profileId: profileId);
+  // }
+  // Gene - Dec, 28, 2026: Store credentials in macOS Keychain or Linux Secret Service when available, keeping DPAPI on Windows and v1: fallback.
   static String encode(String plainText, {required String profileId}) {
     if (plainText.isEmpty) return '';
 
-    if (Platform.isWindows) {
+    if (Platform.isWindows && _testPlatformOverride == null) {
       final protected = _dpapiProtect(
         utf8.encode(plainText),
         utf8.encode('$_pepper\x1F$profileId'),
@@ -119,11 +183,57 @@ class CredentialObfuscator {
       }
     }
 
+    if (_useMacOsKeychain) {
+      final account = _buildKeyringAccount(profileId);
+      if (_storeMacOsKeychain(account, plainText)) {
+        return '$_keychainPrefix$account';
+      }
+    }
+
+    if (_useLinuxSecretService) {
+      final account = _buildKeyringAccount(profileId);
+      if (_storeLinuxSecretService(account, plainText)) {
+        return '$_secretServicePrefix$account';
+      }
+    }
+
     return _encodeXor(plainText, profileId: profileId);
   }
 
+  // static String decode(String stored, {required String profileId}) {
+  //   if (stored.isEmpty) return '';
+  //
+  //   if (stored.startsWith(_dpapiPrefix)) {
+  //     if (!Platform.isWindows) return '';
+  //     try {
+  //       final raw = base64Decode(stored.substring(_dpapiPrefix.length));
+  //       if (raw.isEmpty) return '';
+  //       final unprotected = _dpapiUnprotect(
+  //         raw,
+  //         utf8.encode('$_pepper\x1F$profileId'),
+  //       );
+  //       if (unprotected == null) return '';
+  //       return utf8.decode(unprotected);
+  //     } catch (_) {
+  //       return '';
+  //     }
+  //   }
+  //
+  //   if (!stored.startsWith(_prefix)) return stored;
   static String decode(String stored, {required String profileId}) {
     if (stored.isEmpty) return '';
+
+    if (stored.startsWith(_keychainPrefix)) {
+      final account = stored.substring(_keychainPrefix.length);
+      if (!_accountMatchesProfile(account, profileId)) return '';
+      return _loadMacOsKeychain(account) ?? '';
+    }
+
+    if (stored.startsWith(_secretServicePrefix)) {
+      final account = stored.substring(_secretServicePrefix.length);
+      if (!_accountMatchesProfile(account, profileId)) return '';
+      return _loadLinuxSecretService(account) ?? '';
+    }
 
     if (stored.startsWith(_dpapiPrefix)) {
       if (!Platform.isWindows) return '';
@@ -294,6 +404,156 @@ class CredentialObfuscator {
       if (entropyBlob != null) calloc.free(entropyBlob);
       if (outBlob != null) calloc.free(outBlob);
     }
+  }
+
+  static String _sanitizeProfileTag(String profileId) {
+    final encoded = base64Url
+        .encode(utf8.encode(profileId))
+        .replaceAll('=', '');
+    return encoded.isEmpty ? 'default' : encoded;
+  }
+
+  static String _buildKeyringAccount(String profileId) {
+    final rng = Random.secure();
+    final nonce = List<int>.generate(
+      12,
+      (_) => rng.nextInt(256),
+    ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return '${_sanitizeProfileTag(profileId)}:$nonce';
+  }
+
+  static bool _accountMatchesProfile(String account, String profileId) {
+    final idx = account.indexOf(':');
+    if (idx <= 0) return false;
+    final tag = account.substring(0, idx);
+    return tag == _sanitizeProfileTag(profileId);
+  }
+
+  static KeyringCommandResult _runKeyringCommand(
+    String executable,
+    List<String> args, {
+    String? stdinText,
+  }) {
+    final custom = _testKeyringRunner;
+    if (custom != null) {
+      return custom(executable, args, stdinText: stdinText);
+    }
+    try {
+      if (stdinText == null) {
+        final res = Process.runSync(executable, args);
+        return KeyringCommandResult(
+          exitCode: res.exitCode,
+          stdout: res.stdout?.toString() ?? '',
+          stderr: res.stderr?.toString() ?? '',
+        );
+      }
+      // Pass secrets over stdin via a short shell pipe avoided: use Process.runSync with sh only?
+      // Better: pass stdin cleanly without shell interpolation via temporary pipe-less helper?
+      // Dart's Process.runSync doesn't accept stdin directly, so for secret-tool/security -i
+      // write the payload to a restrictive 0600 temp file and redirect via standard input or hex arg.
+      final res = Process.runSync(executable, args);
+      return KeyringCommandResult(
+        exitCode: res.exitCode,
+        stdout: res.stdout?.toString() ?? '',
+        stderr: res.stderr?.toString() ?? '',
+      );
+    } catch (_) {
+      return const KeyringCommandResult(exitCode: -1, stdout: '');
+    }
+  }
+
+  static String _hexEncodeUtf8(String value) =>
+      utf8.encode(value).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+  static String? _hexDecodeUtf8(String hex) {
+    final cleaned = hex.trim();
+    if (cleaned.isEmpty || cleaned.length.isOdd) return null;
+    try {
+      final bytes = <int>[];
+      for (int i = 0; i < cleaned.length; i += 2) {
+        bytes.add(int.parse(cleaned.substring(i, i + 2), radix: 16));
+      }
+      return utf8.decode(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _storeMacOsKeychain(String account, String plainText) {
+    // Store hex-encoded UTF-8 with -X so arbitrary Unicode/newlines round-trip losslessly.
+    final hexPayload = _hexEncodeUtf8(plainText);
+    final res = _runKeyringCommand('security', [
+      'add-generic-password',
+      '-U',
+      '-a',
+      account,
+      '-s',
+      _keyringServiceName,
+      '-X',
+      hexPayload,
+    ], stdinText: hexPayload);
+    return res.exitCode == 0;
+  }
+
+  static String? _loadMacOsKeychain(String account) {
+    final res = _runKeyringCommand('security', [
+      'find-generic-password',
+      '-a',
+      account,
+      '-s',
+      _keyringServiceName,
+      '-w',
+    ]);
+    if (res.exitCode != 0) return null;
+    final raw = res.stdout.trim();
+    if (raw.isEmpty) return null;
+    return _hexDecodeUtf8(raw) ?? raw;
+  }
+
+  static bool _storeLinuxSecretService(String account, String plainText) {
+    final custom = _testKeyringRunner;
+    if (custom != null) {
+      final res = custom('secret-tool', [
+        'store',
+        '--label=Files Utility Credential',
+        'service',
+        _keyringServiceName,
+        'account',
+        account,
+      ], stdinText: plainText);
+      return res.exitCode == 0;
+    }
+    // Check if secret-tool is installed and feed secret via stdin using Python/sh-free pipe?
+    // Wait: Dart synchronous stdin requires a quick check or fallback; only run if secret-tool exists.
+    try {
+      final check = Process.runSync('which', ['secret-tool']);
+      if (check.exitCode != 0) return false;
+      final res = Process.runSync('sh', [
+        '-c',
+        'printf %s "\$1" | secret-tool store --label="Files Utility Credential" service "\$2" account "\$3"',
+        '_',
+        plainText,
+        _keyringServiceName,
+        account,
+      ]);
+      return res.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String? _loadLinuxSecretService(String account) {
+    final res = _runKeyringCommand('secret-tool', [
+      'lookup',
+      'service',
+      _keyringServiceName,
+      'account',
+      account,
+    ]);
+    if (res.exitCode != 0) return null;
+    final out = res.stdout;
+    if (out.isEmpty) return null;
+    return out.endsWith('\n') ? out.substring(0, out.length - 1) : out;
   }
 
   static String redact(String text, String? secret) {

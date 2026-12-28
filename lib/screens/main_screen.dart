@@ -18,7 +18,16 @@ import 'copy_files_screen.dart';
 import 'count_files_screen.dart';
 // Gene - Nov, 21, 2026: Import FtpFilesScreen for the 5th dashboard card
 import 'ftp_files_screen.dart';
+// Gene - Dec, 28, 2026: Add Pipelines, Duplicate Finder, Quarantine, Alerts, Command Palette, and Global Activity Dock to dashboard.
+import 'duplicate_finder_screen.dart';
+import 'pipeline_screen.dart';
 import 'history_screen.dart';
+import '../providers/duplicate_finder_provider.dart';
+import '../providers/pipeline_provider.dart';
+import '../widgets/command_palette_dialog.dart';
+import '../widgets/global_activity_dock.dart';
+import '../widgets/notification_settings_dialog.dart';
+import '../widgets/quarantine_manager_dialog.dart';
 import '../services/window_service.dart';
 // Gene - Dec, 3, 2026: Add imports for interactive Active Profile menu actions
 import '../models/app_profile.dart';
@@ -77,7 +86,17 @@ class _MainScreenState extends State<MainScreen> {
     final countBusy =
         _tryRead<CountFilesProvider>(context)?.isCounting ?? false;
     final ftpBusy = _tryRead<FtpFilesProvider>(context)?.isProcessing ?? false;
-    return transferBusy || copyBusy || deleteBusy || countBusy || ftpBusy;
+    // Gene - Dec, 28, 2026: Include active pipeline runs and duplicate scans in active-operation checks.
+    final pipelineBusy =
+        _tryRead<PipelineProvider>(context)?.isRunning ?? false;
+    final dupBusy = _tryRead<DuplicateFinderProvider>(context)?.isBusy ?? false;
+    return transferBusy ||
+        copyBusy ||
+        deleteBusy ||
+        countBusy ||
+        ftpBusy ||
+        pipelineBusy ||
+        dupBusy;
   }
 
   void _showProfileSnackBar(
@@ -419,10 +438,21 @@ class _MainScreenState extends State<MainScreen> {
                       ],
                     ),
 
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+
+                    // Gene - Dec, 28, 2026: Compact v2 workbench strip for Pipelines, Duplicate Finder, Quarantine, Alerts, and Command Palette.
+                    _buildWorkbenchToolsStrip(context),
+
+                    const SizedBox(height: 12),
 
                     // Expanded History Dashboard at the Bottom
                     Expanded(child: _buildHistoryDashboard(context)),
+
+                    // Gene - Dec, 28, 2026: Persistent bottom dock listing any live running jobs across screens.
+                    GlobalActivityDock(
+                      onNavigate: (targetId) =>
+                          _navigateByTargetId(context, targetId),
+                    ),
                   ],
                 ),
               ),
@@ -1516,6 +1546,71 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
+  // Gene - Dec, 28, 2026: Compact v2 workbench strip for Pipelines, Duplicate Finder, Quarantine, Alerts, and Cmd/Ctrl+K palette.
+  Widget _buildWorkbenchToolsStrip(BuildContext context) {
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _WorkbenchToolChip(
+          key: const Key('dashboard_pipelines_chip'),
+          icon: Icons.account_tree_rounded,
+          label: 'Pipelines',
+          accentColor: context.infoColor,
+          onTap: () => _navigateTo(context, const PipelineScreen()),
+        ),
+        _WorkbenchToolChip(
+          key: const Key('dashboard_duplicates_chip'),
+          icon: Icons.content_copy_rounded,
+          label: 'Duplicate Finder',
+          accentColor: context.warningColor,
+          onTap: () => _navigateTo(context, const DuplicateFinderScreen()),
+        ),
+        _WorkbenchToolChip(
+          key: const Key('dashboard_quarantine_chip'),
+          icon: Icons.restore_from_trash_rounded,
+          label: 'Quarantine',
+          accentColor: context.errorColor,
+          onTap: () => QuarantineManagerDialog.show(context),
+        ),
+        _WorkbenchToolChip(
+          key: const Key('dashboard_alerts_chip'),
+          icon: Icons.notifications_active_rounded,
+          label: 'Alerts & Webhooks',
+          accentColor: context.successColor,
+          onTap: () => NotificationSettingsDialog.show(context),
+        ),
+        _WorkbenchToolChip(
+          key: const Key('dashboard_palette_chip'),
+          icon: Icons.search_rounded,
+          label: 'Command Palette (Ctrl/Cmd+K)',
+          accentColor: context.primaryAccent,
+          onTap: () => CommandPaletteDialog.show(context),
+        ),
+      ],
+    );
+  }
+
+  void _navigateByTargetId(BuildContext context, String targetId) {
+    switch (targetId) {
+      case 'transfer':
+        _navigateTo(context, const TransferFilesScreen());
+      case 'copy':
+        _navigateTo(context, const CopyFilesScreen());
+      case 'delete':
+        _navigateTo(context, const DeleteFilesScreen());
+      case 'count':
+        _navigateTo(context, const CountFilesScreen());
+      case 'ftp':
+        _navigateTo(context, const FtpFilesScreen());
+      case 'pipelines':
+        _navigateTo(context, const PipelineScreen());
+      case 'duplicates':
+        _navigateTo(context, const DuplicateFinderScreen());
+    }
+  }
+
   Future<void> _navigateTo(BuildContext context, Widget screen) async {
     await Navigator.push(
       context,
@@ -1542,6 +1637,61 @@ class _MainScreenState extends State<MainScreen> {
     if (context.mounted) {
       context.read<HistoryProvider>().refreshHistory();
     }
+  }
+}
+
+class _WorkbenchToolChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  const _WorkbenchToolChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: context.cardBg,
+            borderRadius: BorderRadius.circular(10),
+            border: NeumorphicTheme.rimBorder(context),
+            boxShadow: NeumorphicTheme.softShadows(
+              context,
+              distance: 2.0,
+              blur: 4.5,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: accentColor),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: context.textPrimary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

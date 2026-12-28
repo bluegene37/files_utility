@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../views/dialogs/user_manual_dialog.dart';
+// Gene - Dec, 28, 2026: Wire Cmd+K / Ctrl+K global shortcut to CommandPaletteDialog.
+import 'command_palette_dialog.dart';
 
 /// Wraps a screen or widget tree with keyboard shortcut listeners (`F1`, `Cmd+?`, `Ctrl+?`)
 /// that contextually launch the [UserManualDialog] focused on [topicId].
@@ -37,6 +39,13 @@ class HelpShortcutWrapper extends StatelessWidget {
           shift: true,
         ): () {
           UserManualDialog.show(context, initialTopicId: topicId);
+        },
+        // Gene - Dec, 28, 2026: Launch command palette from any screen via Cmd+K or Ctrl+K.
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+          CommandPaletteDialog.show(context);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          CommandPaletteDialog.show(context);
         },
       },
       child: Focus(autofocus: true, child: child),
