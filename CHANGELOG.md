@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<!-- Gene - Dec, 28, 2026: add v2.0.0 changelog entry -->
+## [2.0.0] - 2026-12-28
+
+### Added
+- **Pure-std Rust v2 Engine (`engine_v2`)**: Added streaming SHA-256 and FNV-1a 64-bit post-transfer verification, 5 conflict policies (Skip, Overwrite, Keep Newer, Keep Larger, Auto-Rename), token-bucket bandwidth throttling, file size and glob include/exclude filters, OS free disk space pre-flight checks, live byte throughput telemetry, and structured failed-file retry lists.
+- **Dry-Run Previews & Safe Quarantine**: Added Dry-Run simulation previews on Transfer, Copy, and Delete screens that report matched files, total bytes, and conflicts without modifying disk, plus a Quarantine Manager to restore or permanently purge staged files.
+- **Duplicate File Finder (SHA-256)**: Added a 3-stage parallel native Rust duplicate scanner (file size grouping, 4 KB head/tail hash, full SHA-256 verification) with auto-select strategies (Keep Oldest, Keep Newest, Keep Shortest Path) and safe quarantine cleanup.
+- **Multi-Step Automation Pipelines**: Added Drift v3 `Pipelines` and `FailedFileEntries` tables, a sequential pipeline runner with stop-on-error and scheduling, and an Automation Pipelines screen.
+- **Pro FTP/SFTP Upgrades**: Added SFTP PEM/OpenSSH private-key authentication, SHA-256 Trust-On-First-Use (TOFU) and pinned host-key verification, and a bounded multi-worker parallel FTP uploader with rolling speed and ETA tracking.
+- **Cross-Platform Server Idle Gate & Alerts**: Extended server traffic idle monitoring to macOS (`netstat -ibn`) and Linux (`/proc/net/dev`) alongside Windows PDH, and added native desktop notifications plus Slack, Microsoft Teams, Discord, and generic HTTP webhooks.
+- **Desktop Workbench Tools & Headless CLI**: Added a persistent Global Activity Dock, live throughput sparkline strip, global Command Palette (`Cmd+K` / `Ctrl+K`), searchable log console, CSV and JSON History audit exports, and headless CLI runners (`bin/files_utility_cli.dart` and `--headless`).
+
+### Security
+- **Cross-Platform Native Secret Storage**: Extended `CredentialObfuscator` with macOS Keychain (`keychain:v1:`) and Linux Secret Service (`secretservice:v1:`) backends alongside Windows DPAPI, and stripped webhook URLs and SSH passphrases from exported profile bundles.
+
+### Fixed
+- **History Screen Compact Viewport Layout**: Fixed header and operation card text truncation in `HistoryScreen` so all tabs and CSV/JSON export controls fit cleanly at `980x680`.
+
 <!-- Gene - Dec, 20, 2026: add v1.2.8 changelog entry -->
 ## [1.2.8] - 2026-12-20
 
@@ -146,7 +164,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- Gene - Nov, 22, 2026: Updated changelog comparison links for v1.2.0 -->
 <!-- [Unreleased]: https://github.com/bluegene37/files_utility/compare/v1.1.0...HEAD -->
-[Unreleased]: https://github.com/bluegene37/files_utility/compare/v1.2.0...HEAD
+<!-- Gene - Dec, 28, 2026: update changelog comparison links for v2.0.0 -->
+<!-- [Unreleased]: https://github.com/bluegene37/files_utility/compare/v1.2.0...HEAD -->
+[Unreleased]: https://github.com/bluegene37/files_utility/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/bluegene37/files_utility/compare/v1.2.8...v2.0.0
 [1.2.0]: https://github.com/bluegene37/files_utility/compare/v1.1.2...v1.2.0
 [1.1.0]: https://github.com/bluegene37/files_utility/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/bluegene37/files_utility/releases/tag/v1.0.0
